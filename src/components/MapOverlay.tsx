@@ -1,0 +1,204 @@
+import React from 'react';
+import { Crosshair, Eye, Globe2, X } from 'lucide-react';
+import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
+import {
+  formatDistance,
+  formatTime,
+  getBodyHeliocentricState,
+  v3Add,
+  v3Len,
+  v3Sub,
+} from '../engine/math3d';
+import { Lang, TEXT } from '../i18n/strings';
+import { OrbitalElements, VesselState } from '../types/physics';
+
+interface MapOverlayProps {
+  lang: Lang;
+  vessel: VesselState;
+  elements: OrbitalElements | null;
+  simTime: number;
+  focusBodyId: string;
+  targetBodyId: string | null;
+  onFocusBody: (id: string) => void;
+  onSelectTarget: (id: string | null) => void;
+  onCloseMap: () => void;
+}
+
+export const MapOverlay: React.FC<MapOverlayProps> = ({
+  lang,
+  vessel,
+  elements,
+  simTime,
+  focusBodyId,
+  targetBodyId,
+  onFocusBody,
+  onSelectTarget,
+  onCloseMap,
+}) => {
+  const t = TEXT[lang];
+  const soiBody = BODY_MAP[vessel.soiBodyId];
+  const soiHelio = getBodyHeliocentricState(vessel.soiBodyId, simTime);
+  const vesselHelioPos = v3Add(soiHelio.pos, vessel.position);
+
+  let targetDistance: number | null = null;
+  if (targetBodyId && BODY_MAP[targetBodyId]) {
+    const tHelio = getBodyHeliocentricState(targetBodyId, simTime);
+    targetDistance = v3Len(v3Sub(tHelio.pos, vesselHelioPos)) - BODY_MAP[targetBodyId].radius;
+  }
+
+  return (
+    <div className="pointer-events-none fixed inset-x-3 top-16 bottom-44 flex justify-between items-start z-10">
+      {/* Left: Solar System Directory */}
+      <div className="pointer-events-auto hud-panel rounded-2xl w-64 max-h-full flex flex-col overflow-hidden">
+        <div className="px-3 py-2.5 border-b border-slate-700/60 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-xs font-bold text-sky-300">
+            <Globe2 className="w-4 h-4" />
+            {lang === 'ko' ? '태양계 천체 목록' : 'Solar System'}
+          </span>
+          <button
+            onClick={onCloseMap}
+            className="p-1 rounded hover:bg-slate-800 text-slate-400"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {SOLAR_SYSTEM.map((b) => {
+            const isFocused = focusBodyId === b.id;
+            const isTarget = targetBodyId === b.id;
+            const isMoon = b.type === 'moon';
+            return (
+              <div
+                key={b.id}
+                className={`flex items-center justify-between px-2 py-1.5 rounded-lg border text-xs transition ${
+                  isFocused
+                    ? 'bg-sky-500/20 border-sky-400/60'
+                    : 'bg-slate-900/60 border-slate-800/80 hover:border-slate-700'
+                } ${isMoon ? 'ml-4' : ''}`}
+              >
+                <button
+                  onClick={() => onFocusBody(b.id)}
+                  className="flex items-center gap-2 text-left flex-1 min-w-0"
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: b.orbitColor }}
+                  />
+                  <span className="truncate font-medium text-slate-200">
+                    {lang === 'ko' ? b.nameKo : b.name}
+                  </span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => onFocusBody(b.id)}
+                    title={t.focus}
+                    className={`p-1 rounded ${
+                      isFocused ? 'text-sky-300' : 'text-slate-500 hover:text-slate-200'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                  {b.id !== 'sun' && (
+                    <button
+                      onClick={() => onSelectTarget(isTarget ? null : b.id)}
+                      title={`${t.target}: ${lang === 'ko' ? b.nameKo : b.name}`}
+                      aria-label={`${t.target}: ${lang === 'ko' ? b.nameKo : b.name}`}
+                      className={`flex items-center gap-0.5 p-1 rounded ${
+                        isTarget
+                          ? 'bg-emerald-500/25 text-emerald-300'
+                          : 'text-slate-500 hover:text-emerald-300'
+                      }`}
+                    >
+                      <Crosshair className="w-3.5 h-3.5" />
+                      <span className="text-[9px] font-semibold">
+                        {lang === 'ko' ? '목표' : 'Target'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right: Orbital Conic Readout & Target Telemetry */}
+      <div className="pointer-events-auto hud-panel rounded-2xl w-64 p-3 space-y-2.5">
+        <div className="text-xs font-bold text-sky-300">
+          {lang === 'ko'
+            ? `${soiBody.nameKo} 궤도 요소`
+            : `${soiBody.name} Orbit Elements`}
+        </div>
+
+        {elements && (
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div>
+              <div className="text-[10px] text-slate-400">{t.apoapsis}</div>
+              <div className="mono font-bold text-cyan-300">
+                {elements.isHyperbolic
+                  ? 'HYPERBOLIC'
+                  : formatDistance(elements.apoapsisAlt)}
+              </div>
+              {!elements.isHyperbolic && (
+                <div className="mono text-[9px] text-slate-400">
+                  T-{formatTime(elements.timeToApoapsis)}
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400">{t.periapsis}</div>
+              <div className="mono font-bold text-amber-300">
+                {formatDistance(elements.periapsisAlt)}
+              </div>
+              <div className="mono text-[9px] text-slate-400">
+                T-{formatTime(elements.timeToPeriapsis)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400">Eccentricity</div>
+              <div className="mono font-bold text-slate-200">
+                {elements.eccentricity.toFixed(3)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] text-slate-400">{t.period}</div>
+              <div className="mono font-bold text-slate-200">
+                {formatTime(elements.period)}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {targetBodyId && BODY_MAP[targetBodyId] && (
+          <div className="border-t border-slate-700/70 pt-2 space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-400">{t.target}</span>
+              <span className="font-bold text-emerald-300">
+                {lang === 'ko'
+                  ? BODY_MAP[targetBodyId].nameKo
+                  : BODY_MAP[targetBodyId].name}
+              </span>
+            </div>
+            {targetDistance !== null && (
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-400">
+                  {lang === 'ko' ? '표면 거리' : 'Distance'}
+                </span>
+                <span className="mono font-bold text-white">
+                  {formatDistance(targetDistance)}
+                </span>
+              </div>
+            )}
+            <div className="text-[10px] text-slate-400 leading-snug pt-1">
+              {lang === 'ko'
+                ? '달(Moon) 전이 팁: 저궤도(35~45km)에서 원지점을 15,750 km까지 올리면 달 SOI 진입이 표시됩니다.'
+                : 'Lunar Transfer Tip: From LEO (35-45 km), burn Prograde until Apoapsis reaches ~15,750 km to intercept the Moon SOI.'}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

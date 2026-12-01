@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <linearGradient id="background" x1="80" y1="0" x2="1120" y2="630" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#101e36"/>
+      <stop offset=".55" stop-color="#07111f"/>
+      <stop offset="1" stop-color="#03060d"/>
+    </linearGradient>
+    <linearGradient id="body" x1="735" y1="135" x2="858" y2="435" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e0f2fe"/>
+      <stop offset=".48" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#0369a1"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="795" y1="404" x2="795" y2="558" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fef08a"/>
+      <stop offset=".45" stop-color="#fb923c" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#f97316" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="planet" cx="0" cy="0" r="1" gradientTransform="matrix(120 0 0 120 1020 490)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fbbf24"/>
+      <stop offset=".72" stop-color="#c2410c"/>
+      <stop offset="1" stop-color="#431407"/>
+    </radialGradient>
+    <filter id="glow" x="620" y="350" width="350" height="270" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+  </defs>
+  <path fill="url(#background)" d="M0 0h1200v630H0z"/>
+  <circle cx="82" cy="88" r="2" fill="#bae6fd"/>
+  <circle cx="433" cy="109" r="2" fill="#fff"/>
+  <circle cx="575" cy="48" r="1.5" fill="#7dd3fc"/>
+  <circle cx="1071" cy="118" r="2" fill="#fff"/>
+  <circle cx="555" cy="514" r="2" fill="#bae6fd"/>
+  <circle cx="1150" cy="320" r="1.5" fill="#fff"/>
+  <circle cx="987" cy="77" r="1.5" fill="#7dd3fc"/>
+  <circle cx="402" cy="300" r="1.5" fill="#fff"/>
+  <circle cx="706" cy="88" r="1" fill="#bae6fd"/>
+  <path d="M0 535c181-74 313-37 451 2s252 39 402-14 239-64 347-39v146H0V535Z" fill="#0b1830" fill-opacity=".72"/>
+  <path d="M0 571c153-47 292-35 419 7s277 28 432-18 252-44 349-20" stroke="#38bdf8" stroke-opacity=".24" stroke-width="2"/>
+  <circle cx="1020" cy="490" r="96" fill="url(#planet)"/>
+  <path d="M931 461c48 17 115 18 178-6M933 506c52 20 112 19 174-4" stroke="#fdba74" stroke-opacity=".32" stroke-width="8"/>
+  <ellipse cx="1020" cy="491" rx="142" ry="31" transform="rotate(-17 1020 491)" stroke="#fb923c" stroke-opacity=".4" stroke-width="3"/>
+  <ellipse cx="795" cy="493" rx="110" ry="90" fill="#fb923c" fill-opacity=".34" filter="url(#glow)"/>
+  <path d="M797 400c-35-32-53-80-48-141 4-61 24-105 49-137 25 32 45 76 49 137 5 61-13 109-50 141Z" fill="url(#body)" stroke="#dbeafe" stroke-width="4"/>
+  <circle cx="798" cy="255" r="19" fill="#082033" stroke="#e0f2fe" stroke-width="5"/>
+  <path d="m754 311-47 46-6 63 66-37m75-72 47 46 6 63-66-37" fill="#0284c7" stroke="#bae6fd" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M774 398c-5 44 2 90 21 145 20-55 27-101 21-145h-42Z" fill="url(#flame)"/>
+  <path d="M94 111h46" stroke="#22d3ee" stroke-width="5" stroke-linecap="round"/>
+  <text x="94" y="166" fill="#a5f3fc" font-family="Inter, Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="5">BUILD · LAUNCH · EXPLORE</text>
+  <text x="88" y="270" fill="#f8fafc" font-family="Arial, sans-serif" font-size="82" font-weight="800" letter-spacing="-3">roket box</text>
+  <text x="94" y="332" fill="#bae6fd" font-family="Arial, sans-serif" font-size="34" font-weight="700">나만의 로켓으로, 태양계까지</text>
+  <text x="96" y="384" fill="#cbd5e1" font-family="Inter, Arial, sans-serif" font-size="20">3D Rocket Builder &amp; Space Flight Simulator</text>
+  <rect x="94" y="432" width="284" height="47" rx="23.5" fill="#0e7490" fill-opacity=".25" stroke="#22d3ee" stroke-opacity=".55"/>
+  <text x="118" y="462" fill="#cffafe" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="600">DESIGN  ·  FLY  ·  LAND</text>
+</svg>

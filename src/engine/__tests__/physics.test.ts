@@ -1,0 +1,484 @@
+import { describe, expect, it } from 'vitest';
+import { PARTS_MAP } from '../../data/partsCatalog';
+import { PRESET_BLUEPRINTS } from '../../data/presets';
+import { BODY_MAP } from '../../data/solarSystem';
+import {
+  computeOrbitalElements,
+  computeRocketStats,
+  getBodyHeliocentricState,
+  rotateVecByQuat,
+  sampleOrbitTrajectory,
+} from '../math3d';
+import {
+  getDestinationGuidance,
+  getSasTargetDirection,
+  spawnVesselFromBlueprint,
+  stepVesselOnRails,
+  stepVesselPhysics,
+  triggerStage,
+} from '../simulation';
+import { EARTH_LAUNCHPAD_DIR, LAUNCHPAD_ELEVATION, sampleSurfaceElevation } from '../terrain';
+
+describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
+  it('starts an empty blueprint as a stationary, non-crashed flight vessel', () => {
+    const emptyBlueprint = {
+      id: 'empty-test',
+      name: 'Empty Vehicle',
+      parts: [],
+      createdAt: 0,
+    };
+    const vessel = spawnVesselFromBlueprint(emptyBlueprint);
+
+    expect(vessel.parts).toHaveLength(0);
+    expect(vessel.landed).toBe(true);
+    expect(vessel.crashed).toBe(false);
+    stepVesselPhysics(vessel, 0.05, { pitch: 0, yaw: 0, roll: 0 }, 0.05, null, new Set());
+    expect(vessel.landed).toBe(true);
+    expect(vessel.crashed).toBe(false);
+  });
+
+  it('validates all preset blueprints have launch TWR > 1.2 and high delta-V', () => {
+    for (const bp of PRESET_BLUEPRINTS) {
+      const stats = computeRocketStats(bp.parts);
+      expect(stats.hasCommandPod).toBe(true);
+      expect(stats.hasEngine).toBe(true);
+      expect(stats.launchTWR).toBeGreaterThan(1.2);
+      expect(stats.totalDeltaV).toBeGreaterThan(3500);
+      expect(stats.totalWetMass).toBeGreaterThan(stats.totalDryMass);
+    }
+  });
+
+  it('keeps the Earth launch zone flat at LAUNCHPAD_ELEVATION', () => {
+    const earth = BODY_MAP['earth'];
+    const elev = sampleSurfaceElevation(
+      earth,
+      EARTH_LAUNCHPAD_DIR.x,
+      EARTH_LAUNCHPAD_DIR.y,
+      EARTH_LAUNCHPAD_DIR.z
+    );
+    expect(Math.abs(elev - LAUNCHPAD_ELEVATION)).toBeLessThan(0.5);
+  });
+
+  it('starts on the rotation axis so the vehicle has no sideways pad velocity', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    expect(Math.hypot(vessel.velocity.x, vessel.velocity.y, vessel.velocity.z)).toBeLessThan(1e-8);
+  });
+
+  it('cuts off and separates the lower engine before igniting the replacement stage', () => {
+    const blueprint = {
+      id: 'engine-replacement',
+      name: 'Engine Replacement Test',
+      createdAt: 0,
+      parts: [
+        {
+          instanceId: 'pod',
+          partId: 'pod_mk1',
+          position: [0, 10, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: null,
+          attachType: 'root' as const,
+          stage: 2,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'tank',
+          partId: 'tank_s_short',
+          position: [0, 7, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'pod',
+          attachType: 'bottom' as const,
+          stage: 2,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'separator',
+          partId: 'decoupler_125',
+          position: [0, 4, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'bottom' as const,
+          stage: 1,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'lower-engine',
+          partId: 'engine_hawk',
+          position: [0, 2, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'separator',
+          attachType: 'bottom' as const,
+          stage: 0,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'upper-engine',
+          partId: 'engine_valiant',
+          position: [0, 5.5, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'bottom' as const,
+          stage: 1,
+          skin: 'classic' as const,
+        },
+      ],
+    };
+    const vessel = spawnVesselFromBlueprint(blueprint);
+    triggerStage(vessel);
+    expect(vessel.parts.find((part) => part.instanceId === 'lower-engine')?.activeEngine).toBe(true);
+
+    const debris = triggerStage(vessel);
+    expect(debris).toHaveLength(1);
+    expect(vessel.parts.find((part) => part.instanceId === 'lower-engine')?.decoupled).toBe(true);
+    expect(vessel.parts.find((part) => part.instanceId === 'lower-engine')?.activeEngine).toBe(false);
+    expect(vessel.parts.find((part) => part.instanceId === 'upper-engine')?.activeEngine).toBe(true);
+  });
+
+  it('starts vertically stabilized and allows multiple engine types to mount radially', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    expect(vessel.sasMode).toBe('SURFACE_UP');
+    for (const id of ['engine_hawk', 'engine_titan', 'engine_valiant', 'engine_terrier', 'engine_ion']) {
+      expect(PARTS_MAP[id].radialAttachable).toBe(true);
+    }
+    expect(PARTS_MAP.engine_vernier.radialAttachable).toBe(true);
+
+    const nose = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    const up = {
+      x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+    };
+    expect(nose.x * up.x + nose.y * up.y + nose.z * up.z).toBeGreaterThan(0.999);
+  });
+
+  it('quickly damps rotation after manual steering input is released', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.landed = false;
+    vessel.position.y += 100_000;
+    vessel.angularVelocity = { x: 1, y: -0.8, z: 0.6 };
+    const initialAngularSpeed = Math.hypot(
+      vessel.angularVelocity.x,
+      vessel.angularVelocity.y,
+      vessel.angularVelocity.z
+    );
+
+    for (let i = 1; i <= 20; i++) {
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 0, yaw: 0, roll: 0 },
+        i * 0.05,
+        null,
+        new Set()
+      );
+    }
+
+    const finalAngularSpeed = Math.hypot(
+      vessel.angularVelocity.x,
+      vessel.angularVelocity.y,
+      vessel.angularVelocity.z
+    );
+    expect(finalAngularSpeed).toBeLessThan(initialAngularSpeed * 0.1);
+  });
+
+  it('computes accurate orbital elements for circular LEO', () => {
+    const earth = BODY_MAP['earth'];
+    const alt = 40_000;
+    const r = earth.radius + alt;
+    const vCirc = Math.sqrt(earth.mu / r);
+
+    const el = computeOrbitalElements(
+      { x: r, y: 0, z: 0 },
+      { x: 0, y: 0, z: vCirc },
+      earth.mu,
+      earth.radius
+    );
+
+    expect(el.isHyperbolic).toBe(false);
+    expect(el.eccentricity).toBeLessThan(0.001);
+    expect(Math.abs(el.apoapsisAlt - alt)).toBeLessThan(50);
+    expect(Math.abs(el.periapsisAlt - alt)).toBeLessThan(50);
+
+    const sampled = sampleOrbitTrajectory(
+      { x: r, y: 0, z: 0 },
+      { x: 0, y: 0, z: vCirc },
+      earth.mu,
+      earth.radius,
+      earth.soiRadius,
+      64
+    );
+    expect(sampled.points.length).toBeGreaterThan(60);
+  });
+
+  it('lifts off from Earth pad, burns stage 0 fuel without draining upper stage, and separates debris cleanly', () => {
+    const bp = PRESET_BLUEPRINTS[0]; // SFS Explorer I
+    const vessel = spawnVesselFromBlueprint(bp, 0);
+    expect(vessel.landed).toBe(true);
+    expect(vessel.altitudeAGL).toBeCloseTo(0, 1);
+
+    const initialStage1Fuel = vessel.parts
+      .filter((p) => p.stage === 1 && p.fuelRemaining > 0)
+      .reduce((acc, p) => acc + p.fuelRemaining, 0);
+
+    // Ignite Stage 0 at full throttle
+    vessel.throttle = 1.0;
+    triggerStage(vessel);
+
+    let simTime = 0;
+    for (let i = 0; i < 200; i++) {
+      simTime += 0.05;
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 0, yaw: 0, roll: 0 },
+        simTime,
+        null,
+        new Set()
+      );
+    }
+
+    expect(vessel.landed).toBe(false);
+    expect(vessel.altitudeAGL).toBeGreaterThan(10);
+    expect(vessel.verticalSpeed).toBeGreaterThan(10);
+
+    // Verify Stage 1 upper tank was NOT drained by Stage 0 engine!
+    const afterStage1Fuel = vessel.parts
+      .filter((p) => p.stage === 1 && p.fuelRemaining > 0)
+      .reduce((acc, p) => acc + p.fuelRemaining, 0);
+    expect(afterStage1Fuel).toBeCloseTo(initialStage1Fuel, 4);
+
+    // Trigger Stage 1 (decouple + ignite upper stage)
+    const debris = triggerStage(vessel);
+    expect(debris.length).toBeGreaterThanOrEqual(1);
+    expect(debris[0].isDebris).toBe(true);
+  });
+
+  it('uses staged engine thrust to control powered landing descent', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const earth = BODY_MAP.earth;
+    triggerStage(vessel);
+    vessel.landed = false;
+    vessel.autoLanding = true;
+    vessel.position = { x: earth.radius + 1000, y: 0, z: 0 };
+    const surfaceRotationSpeed = (2 * Math.PI) / earth.rotationPeriod;
+    vessel.velocity = {
+      x: -50,
+      y: 0,
+      z: -surfaceRotationSpeed * vessel.position.x,
+    };
+    vessel.altitudeAGL = 1000;
+
+    const milestones = new Set<string>();
+    let simTime = 0;
+    for (let i = 0; i < 2400 && !vessel.landed && !vessel.crashed; i++) {
+      simTime += 0.05;
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 0, yaw: 0, roll: 0 },
+        simTime,
+        'earth',
+        milestones
+      );
+    }
+
+    expect(vessel.sasMode).toBe('HOLD');
+    expect(vessel.gearDeployed).toBe(true);
+    expect(vessel.landed).toBe(true);
+    expect(vessel.crashed).toBe(false);
+    expect(vessel.autoLanding).toBe(false);
+  });
+
+  it('propagates stable orbit on rails without energy drift', () => {
+    const earth = BODY_MAP['earth'];
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const r = earth.radius + 45_000;
+    const vCirc = Math.sqrt(earth.mu / r);
+    vessel.landed = false;
+    vessel.position = { x: r, y: 0, z: 0 };
+    vessel.velocity = { x: 0, y: 0, z: vCirc };
+    vessel.throttle = 0;
+
+    let t = 0;
+    for (let i = 0; i < 30; i++) {
+      t += 10;
+      stepVesselOnRails(vessel, 10, t, new Set());
+    }
+
+    const rAfter = Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z);
+    expect(Math.abs(rAfter - r)).toBeLessThan(250);
+  });
+
+  it('resolves heliocentric positions cleanly for Moon and planets', () => {
+    const moon0 = getBodyHeliocentricState('moon', 0);
+    const earth0 = getBodyHeliocentricState('earth', 0);
+    const dist = Math.hypot(
+      moon0.pos.x - earth0.pos.x,
+      moon0.pos.y - earth0.pos.y,
+      moon0.pos.z - earth0.pos.z
+    );
+    expect(dist).toBeGreaterThan(14_000_000);
+    expect(dist).toBeLessThan(17_000_000);
+  });
+
+  it('propagates outer-planet positions and velocities from their orbital elements', () => {
+    for (const bodyId of ['saturn', 'uranus', 'neptune']) {
+      const state0 = getBodyHeliocentricState(bodyId, 0);
+      const stateLater = getBodyHeliocentricState(bodyId, 60 * 24 * 3600);
+      expect(Number.isFinite(stateLater.pos.x)).toBe(true);
+      expect(Number.isFinite(stateLater.vel.z)).toBe(true);
+      expect(Math.hypot(
+        stateLater.pos.x - state0.pos.x,
+        stateLater.pos.y - state0.pos.y,
+        stateLater.pos.z - state0.pos.z
+      )).toBeGreaterThan(0);
+    }
+  });
+
+  it('provides a target direction for a body outside the current sphere of influence', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const direction = getSasTargetDirection(vessel, 'TARGET', 'neptune', 0);
+    expect(direction).not.toBeNull();
+    expect(Math.hypot(direction!.x, direction!.y, direction!.z)).toBeCloseTo(1, 5);
+  });
+
+  it('guides an active engine toward the destination using its moving orbital state', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    triggerStage(vessel);
+    const guidance = getDestinationGuidance(vessel, 'mars', 0);
+    expect(guidance).not.toBeNull();
+    expect(guidance!.throttle).toBeGreaterThanOrEqual(0);
+    expect(guidance!.throttle).toBeLessThanOrEqual(1);
+    expect(Math.hypot(
+      guidance!.direction.x,
+      guidance!.direction.y,
+      guidance!.direction.z
+    )).toBeCloseTo(1, 5);
+    expect(guidance!.distance).toBeGreaterThan(0);
+  });
+
+  it('calculates landing throttle from descent speed and destination gravity', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.soiBodyId = 'moon';
+    vessel.landed = false;
+    vessel.position = { x: BODY_MAP.moon.radius + 1_000, y: 0, z: 0 };
+    vessel.velocity = { x: -100, y: 0, z: 0 };
+    vessel.autoLanding = true;
+    vessel.throttle = 1;
+    triggerStage(vessel);
+
+    stepVesselPhysics(
+      vessel,
+      0.05,
+      { pitch: 0, yaw: 0, roll: 0 },
+      0.05,
+      'moon',
+      new Set()
+    );
+
+    expect(vessel.sasMode).toBe('LANDING');
+    expect(vessel.gearDeployed).toBe(true);
+    expect(vessel.throttle).toBeGreaterThan(0);
+    expect(vessel.throttle).toBeLessThan(1);
+  });
+
+  it('applies thrust in the mounted direction for radial engines', () => {
+    const blueprint = {
+      id: 'radial-thrust-test',
+      name: 'Radial thrust test',
+      createdAt: 0,
+      parts: [
+        {
+          instanceId: 'pod',
+          partId: 'pod_mk1',
+          position: [0, 5, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: null,
+          attachType: 'root' as const,
+          stage: 1,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'tank',
+          partId: 'tank_s_short',
+          position: [0, 2, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'pod',
+          attachType: 'bottom' as const,
+          stage: 1,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'engine',
+          partId: 'engine_hawk',
+          position: [0, -1, 0] as [number, number, number],
+          rotation: [0, 0, Math.PI / 2] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'bottom' as const,
+          stage: 0,
+          skin: 'classic' as const,
+        },
+      ],
+    };
+    const vessel = spawnVesselFromBlueprint(blueprint);
+    vessel.landed = false;
+    vessel.position = { x: 0, y: BODY_MAP.earth.radius + 100_000, z: 0 };
+    vessel.velocity = { x: 0, y: 0, z: 0 };
+    vessel.throttle = 1;
+    triggerStage(vessel);
+
+    stepVesselPhysics(vessel, 0.05, { pitch: 0, yaw: 0, roll: 0 }, 0.05, null, new Set());
+
+    expect(vessel.velocity.x).toBeLessThan(-1);
+    expect(vessel.velocity.y).toBeLessThan(0);
+    expect(vessel.angularVelocity.z).toBeLessThan(0);
+  });
+
+  it('simulates hypersonic reentry heating and ablator protection', () => {
+    const earth = BODY_MAP['earth'];
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.landed = false;
+    // Place capsule descending fast into upper-mid Earth atmosphere (10 km altitude, 1600 m/s)
+    vessel.position = { x: earth.radius + 10_000, y: 0, z: 0 };
+    vessel.velocity = { x: -400, y: 0, z: 1550 };
+    vessel.throttle = 0;
+
+    const hsBefore = vessel.parts.find((p) => p.partId === 'heat_shield_18')!.ablatorRemaining;
+    for (let i = 0; i < 40; i++) {
+      stepVesselPhysics(vessel, 0.05, { pitch: 0, yaw: 0, roll: 0 }, i * 0.05, null, new Set());
+    }
+    const hsAfter = vessel.parts.find((p) => p.partId === 'heat_shield_18')!.ablatorRemaining;
+
+    expect(vessel.heatFlux).toBeGreaterThan(100);
+    expect(vessel.maxPartTemp).toBeGreaterThan(320);
+    expect(hsAfter).toBeLessThan(hsBefore);
+  });
+
+  it('transitions SOI cleanly when entering Moon Sphere of Influence', () => {
+    const earth = BODY_MAP['earth'];
+    const moon = BODY_MAP['moon'];
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.landed = false;
+    // Place vessel inside Moon SOI in Earth-relative coordinates
+    const moonState = getBodyHeliocentricState('moon', 0);
+    const earthState = getBodyHeliocentricState('earth', 0);
+    const moonRelEarth = {
+      x: moonState.pos.x - earthState.pos.x,
+      y: moonState.pos.y - earthState.pos.y,
+      z: moonState.pos.z - earthState.pos.z,
+    };
+    vessel.position = {
+      x: moonRelEarth.x + moon.radius + 200_000,
+      y: moonRelEarth.y,
+      z: moonRelEarth.z,
+    };
+    vessel.velocity = {
+      x: moonState.vel.x - earthState.vel.x,
+      y: moonState.vel.y - earthState.vel.y,
+      z: moonState.vel.z - earthState.vel.z + 500,
+    };
+    expect(vessel.soiBodyId).toBe('earth');
+    stepVesselOnRails(vessel, 1, 1, new Set());
+    expect(vessel.soiBodyId).toBe('moon');
+    void earth;
+  });
+});
