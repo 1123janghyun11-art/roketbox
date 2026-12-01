@@ -1,18 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="rocket" x1="13" y1="53" x2="51" y2="10" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#22d3ee"/>
-      <stop offset="1" stop-color="#a5f3fc"/>
+    <linearGradient id="background" x1="66" y1="53" x2="456" y2="456" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0d1e34"/>
+      <stop offset="1" stop-color="#030812"/>
     </linearGradient>
-    <linearGradient id="flame" x1="32" y1="56" x2="32" y2="38" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#fb923c" stop-opacity="0"/>
-      <stop offset="1" stop-color="#fbbf24"/>
+    <linearGradient id="rocket" x1="184" y1="75" x2="329" y2="329" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e0f2fe"/>
+      <stop offset="1" stop-color="#0ea5e9"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="256" y1="350" x2="256" y2="469" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#fef08a"/>
+      <stop offset="1" stop-color="#f97316"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="18" fill="#07111f"/>
-  <path d="M32 43c-8 0-13-5-13-13 0-10 8-20 18-22 2 10 5 23-5 35Z" fill="url(#rocket)" stroke="#cffafe" stroke-width="2"/>
-  <circle cx="33" cy="27" r="4" fill="#0c1b2b" stroke="#e0f2fe" stroke-width="2"/>
-  <path d="m19 30-8 5-1 10 12-6m23-12 8 5 1 10-12-6" fill="#38bdf8" stroke="#bae6fd" stroke-width="2" stroke-linejoin="round"/>
-  <path d="M27 41c-1 7 1 12 5 17 4-5 6-10 5-17" fill="url(#flame)"/>
-  <path d="M11 53h42" stroke="#38bdf8" stroke-opacity=".45" stroke-width="2" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="url(#background)"/>
+  <g fill="#a5f3fc">
+    <circle cx="86" cy="92" r="5"/>
+    <circle cx="404" cy="105" r="4"/>
+    <circle cx="106" cy="346" r="4"/>
+    <circle cx="408" cy="342" r="5"/>
+  </g>
+  <path d="m213 350 17 71 26 48 26-48 17-71z" fill="url(#flame)"/>
+  <g fill="#0284c7" stroke="#bae6fd" stroke-linejoin="round" stroke-width="8">
+    <path d="m215 277-99 56-24 78 132-52z"/>
+    <path d="m297 277 99 56 24 78-132-52z"/>
+  </g>
+  <path d="m256 61 50 67 23 95-20 81-53 51-53-51-20-81 23-95z" fill="url(#rocket)" stroke="#cffafe" stroke-linejoin="round" stroke-width="7"/>
+  <circle cx="256" cy="201" r="27" fill="#e0f2fe"/>
+  <circle cx="256" cy="201" r="18" fill="#07111f"/>
 </svg>
