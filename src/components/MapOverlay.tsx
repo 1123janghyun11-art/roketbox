@@ -21,6 +21,7 @@ interface MapOverlayProps {
   targetBodyId: string | null;
   onFocusBody: (id: string) => void;
   onSelectTarget: (id: string | null) => void;
+  onStartDestinationMission: (id: string) => void;
   onCloseMap: () => void;
 }
 
@@ -33,6 +34,7 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
   targetBodyId,
   onFocusBody,
   onSelectTarget,
+  onStartDestinationMission,
   onCloseMap,
 }) => {
   const t = TEXT[lang];
@@ -63,6 +65,12 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
           </button>
         </div>
 
+        <p className="px-3 pt-2 text-[10px] leading-snug text-slate-400">
+          {lang === 'ko'
+            ? '천체 이름을 더블 클릭하면 AI 목적지 비행을 시작합니다.'
+            : 'Double-click a body to start an AI destination flight.'}
+        </p>
+
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {SOLAR_SYSTEM.map((b) => {
             const isFocused = focusBodyId === b.id;
@@ -79,6 +87,19 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
               >
                 <button
                   onClick={() => onFocusBody(b.id)}
+                  onDoubleClick={() => {
+                    if (b.id === 'sun') return;
+                    onFocusBody(b.id);
+                    onSelectTarget(b.id);
+                    onStartDestinationMission(b.id);
+                  }}
+                  title={
+                    b.id === 'sun'
+                      ? (lang === 'ko' ? '태양은 착륙 목적지로 선택할 수 없습니다' : 'The Sun is not a landable destination')
+                      : (lang === 'ko'
+                        ? '더블 클릭하여 이 천체로 AI 비행·착륙 시작'
+                        : 'Double-click to start an AI flight and landing mission')
+                  }
                   className="flex items-center gap-2 text-left flex-1 min-w-0"
                 >
                   <span

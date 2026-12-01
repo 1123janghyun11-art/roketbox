@@ -302,21 +302,135 @@ export interface DestinationGuidance {
   distance: number;
 }
 
+export function solveLambertDepartureVelocity(
+  startPosition: Vec3,
+  endPosition: Vec3,
+  flightTime: number,
+  gravitationalParameter: number,
+  preferredAngularMomentum: number
+): Vec3 | null {
+  const startRadius = v3Len(startPosition);
+  const endRadius = v3Len(endPosition);
+  const cosine = Math.max(
+    -1,
+    Math.min(1, v3Dot(startPosition, endPosition) / (startRadius * endRadius))
+  );
+  if (cosine < -0.999999 || flightTime <= 0 || gravitationalParameter <= 0) {
+    return null;
+  }
+
+  const crossY =
+    startPosition.z * endPosition.x - startPosition.x * endPosition.z;
+  const direction = crossY * preferredAngularMomentum >= 0 ? 1 : -1;
+  const a = direction * Math.sqrt(startRadius * endRadius * (1 + cosine));
+  if (Math.abs(a) < 1e-8) return null;
+
+  const stumpff = (z: number): [number, number] => {
+    if (z > 1e-6) {
+      const root = Math.sqrt(z);
+      return [(1 - Math.cos(root)) / z, (root - Math.sin(root)) / (root ** 3)];
+    }
+    if (z < -1e-6) {
+      const root = Math.sqrt(-z);
+      return [
+        (Math.cosh(root) - 1) / -z,
+        (Math.sinh(root) - root) / (root ** 3),
+      ];
+    }
+    return [0.5, 1 / 6];
+  };
+
+  const timeAt = (z: number): number | null => {
+    const [c, s] = stumpff(z);
+    if (c <= 0) return null;
+    const y = startRadius + endRadius + (a * (z * s - 1)) / Math.sqrt(c);
+    if (y <= 0) return null;
+    const x = Math.sqrt(y / c);
+    return (x ** 3 * s + a * Math.sqrt(y)) / Math.sqrt(gravitationalParameter);
+  };
+
+  let low = -4 * Math.PI * Math.PI;
+  let high = 4 * Math.PI * Math.PI - 1e-5;
+  for (let i = 0; i < 80; i++) {
+    const middle = (low + high) * 0.5;
+    const time = timeAt(middle);
+    if (time === null || time < flightTime) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+
+  const [c, s] = stumpff((low + high) * 0.5);
+  if (c <= 0) return null;
+  const y = startRadius + endRadius + (a * (((low + high) * 0.5) * s - 1)) / Math.sqrt(c);
+  if (y <= 0) return null;
+
+  const f = 1 - y / startRadius;
+  const g = (a * Math.sqrt(y / gravitationalParameter));
+  if (Math.abs(g) < 1e-8) return null;
+  const velocity = v3Scale(v3Sub(endPosition, v3Scale(startPosition, f)), 1 / g);
+  return Number.isFinite(velocity.x) &&
+    Number.isFinite(velocity.y) &&
+    Number.isFinite(velocity.z)
+    ? velocity
+    : null;
+}
+
+function getVesselStateRelativeToBody(
+  vessel: VesselState,
+  centralBodyId: string,
+  simTime: number
+): { position: Vec3; velocity: Vec3 } {
+  const reference = getBodyHeliocentricState(vessel.soiBodyId, simTime);
+  const central = getBodyHeliocentricState(centralBodyId, simTime);
+  return {
+    position: v3Sub(v3Add(reference.pos, vessel.position), central.pos),
+    velocity: v3Sub(v3Add(reference.vel, vessel.velocity), central.vel),
+  };
+}
+
+export function getDestinationTransferDuration(
+  vessel: VesselState,
+  targetBodyId: string,
+  simTime = 0
+): number {
+  const targetBody = BODY_MAP[targetBodyId];
+  if (!targetBody?.parentId) return 0;
+  const centralBody = BODY_MAP[targetBody.parentId];
+  if (!centralBody) return 0;
+
+  const startRadius = Math.max(
+    centralBody.radius * 1.05,
+    v3Len(getVesselStateRelativeToBody(vessel, centralBody.id, simTime).position)
+  );
+  const endRadius = Math.max(centralBody.radius * 1.05, targetBody.semiMajorAxis);
+  const transferSemiMajorAxis = (startRadius + endRadius) * 0.5;
+  return Math.PI * Math.sqrt(
+    transferSemiMajorAxis ** 3 / centralBody.mu
+  );
+}
+
 export function getDestinationGuidance(
   vessel: VesselState,
   targetBodyId: string,
   simTime: number
 ): DestinationGuidance | null {
   const targetBody = BODY_MAP[targetBodyId];
-  if (!targetBody) return null;
+  if (!targetBody?.parentId) return null;
 
-  const activeBodyState = getBodyHeliocentricState(vessel.soiBodyId, simTime);
-  const vesselPosition = v3Add(activeBodyState.pos, vessel.position);
-  const vesselVelocity = v3Add(activeBodyState.vel, vessel.velocity);
-  const distanceNow = v3Len(
-    v3Sub(getBodyHeliocentricState(targetBodyId, simTime).pos, vesselPosition)
-  );
-  if (distanceNow < 1) return { direction: v3Norm(vessel.velocity), throttle: 0, distance: 0 };
+  const centralBody = BODY_MAP[targetBody.parentId];
+  if (!centralBody) return null;
+  const vesselState = getVesselStateRelativeToBody(vessel, centralBody.id, simTime);
+  const targetState = getBodyStateRelativeToParent(targetBody, simTime);
+  const distanceNow = v3Len(v3Sub(targetState.pos, vesselState.position));
+  if (distanceNow < targetBody.soiRadius * 0.8) {
+    return {
+      direction: v3Norm(v3Sub(targetState.pos, vesselState.position)),
+      throttle: 0,
+      distance: distanceNow,
+    };
+  }
 
   let thrust = 0;
   for (const part of vessel.parts) {
@@ -331,47 +445,58 @@ export function getDestinationGuidance(
         part.fuelRemaining > 1e-6 &&
         vessel.electricCharge > 0.5) ||
       (def.fuelType === 'liquid' &&
-        findAccessibleTanks(vessel, part).length > 0);
+        findAccessibleTanks(vessel, part).some((tank) => tank.fuelRemaining > 1e-6));
     if (hasPropellant) thrust += def.thrust * 1000;
   }
 
   const maxAcceleration = thrust / Math.max(50, vessel.totalMass * 1000);
-  if (maxAcceleration <= 1e-4) {
+  const nominalDuration = getDestinationTransferDuration(vessel, targetBodyId, simTime);
+  if (nominalDuration <= 0) return null;
+  if (
+    !vessel.destinationArrivalTime ||
+    vessel.destinationArrivalTime <= simTime + 60
+  ) {
+    vessel.destinationArrivalTime = simTime + nominalDuration;
+  }
+  const flightTime = Math.max(60, vessel.destinationArrivalTime - simTime);
+  const targetFuture = getBodyStateRelativeToParent(
+    targetBody,
+    simTime + flightTime
+  );
+  const vesselAngularMomentum = v3Cross(
+    vesselState.position,
+    vesselState.velocity
+  ).y;
+  const targetAngularMomentum = v3Cross(targetState.pos, targetState.vel).y;
+  const preferredAngularMomentum =
+    Math.abs(vesselAngularMomentum) > 1e-6
+      ? vesselAngularMomentum
+      : targetAngularMomentum;
+  const transferVelocity = solveLambertDepartureVelocity(
+    vesselState.position,
+    targetFuture.pos,
+    flightTime,
+    centralBody.mu,
+    preferredAngularMomentum
+  );
+  if (!transferVelocity) {
     return {
-      direction: v3Norm(v3Sub(getBodyHeliocentricState(targetBodyId, simTime).pos, vesselPosition)),
-      throttle: 0,
+      direction: v3Norm(v3Sub(targetState.pos, vesselState.position)),
+      throttle: maxAcceleration > 1e-4 ? 1 : 0,
       distance: distanceNow,
     };
   }
 
-  const relativeSpeed = v3Len(
-    v3Sub(getBodyHeliocentricState(targetBodyId, simTime).vel, vesselVelocity)
-  );
-  const flightTime = Math.max(
-    10,
-    Math.min(
-      120_000,
-      Math.sqrt((2 * distanceNow) / maxAcceleration) * 1.5,
-      distanceNow / Math.max(100, relativeSpeed)
-    )
-  );
-  const targetFuture = getBodyHeliocentricState(targetBodyId, simTime + flightTime);
-  const targetRelativePosition = v3Sub(
-    targetFuture.pos,
-    v3Add(vesselPosition, v3Scale(vesselVelocity, flightTime))
-  );
-  const targetRelativeVelocity = v3Sub(targetFuture.vel, vesselVelocity);
-  const desiredAcceleration = v3Add(
-    v3Scale(targetRelativePosition, 2 / (flightTime * flightTime)),
-    v3Scale(targetRelativeVelocity, 2 / flightTime)
-  );
-  const requestedAcceleration = v3Len(desiredAcceleration);
+  const deltaVelocity = v3Sub(transferVelocity, vesselState.velocity);
+  const requestedDeltaV = v3Len(deltaVelocity);
 
   return {
-    direction: requestedAcceleration > 1e-5
-      ? v3Norm(desiredAcceleration)
-      : v3Norm(targetRelativePosition),
-    throttle: Math.max(0, Math.min(1, requestedAcceleration / maxAcceleration)),
+    direction: requestedDeltaV > 1e-3
+      ? v3Norm(deltaVelocity)
+      : v3Norm(v3Sub(targetFuture.pos, vesselState.position)),
+    throttle: maxAcceleration > 1e-4
+      ? Math.min(1, requestedDeltaV / (maxAcceleration * 5))
+      : 0,
     distance: distanceNow,
   };
 }
@@ -1200,6 +1325,7 @@ export function stepVesselPhysics(
       const aiTouchdown = vessel.autoLanding && targetBodyId === body.id;
       if (aiTouchdown) {
         vessel.autoLanding = false;
+        vessel.destinationArrivalTime = undefined;
         vessel.throttle = 0;
         vessel.sasMode = 'HOLD';
       }

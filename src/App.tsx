@@ -12,6 +12,7 @@ import { CameraPreset, GameMode, SceneController } from './engine/SceneControlle
 import {
   ControlInput,
   getDestinationGuidance,
+  getDestinationTransferDuration,
   isLandingApproach,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
@@ -702,6 +703,30 @@ export function App() {
     spaceAudio.setMuted(next);
   };
 
+  const handleStartAutoLanding = (destinationId: string) => {
+    const vessel = activeVesselRef.current;
+    if (!vessel) return;
+    const now = simTimeRef.current;
+    targetBodyIdRef.current = destinationId;
+    setTargetBodyId(destinationId);
+    vessel.autoLanding = true;
+    vessel.destinationArrivalTime =
+      now + getDestinationTransferDuration(vessel, destinationId, now);
+    vessel.gearDeployed = true;
+    if (vessel.landed) {
+      vessel.sasMode = 'SURFACE_UP';
+      vessel.throttle = 1;
+      const debris = triggerStage(vessel);
+      if (debris.length > 0) {
+        allVesselsRef.current = [...allVesselsRef.current, ...debris];
+      }
+    } else if (destinationId === vessel.soiBodyId) {
+      vessel.sasMode = 'LANDING';
+    } else {
+      vessel.sasMode = 'TARGET';
+    }
+  };
+
   return (
     <div
       className="relative w-screen h-screen overflow-hidden bg-[#b8d7df]"
@@ -821,30 +846,12 @@ export function App() {
               if (activeVesselRef.current) activeVesselRef.current.throttle = v;
             }}
             onStage={handleStage}
-            onStartAutoLanding={(destinationId) => {
-              const vessel = activeVesselRef.current;
-              if (!vessel) return;
-              targetBodyIdRef.current = destinationId;
-              setTargetBodyId(destinationId);
-              vessel.autoLanding = true;
-              vessel.gearDeployed = true;
-              if (vessel.landed) {
-                vessel.sasMode = 'SURFACE_UP';
-                vessel.throttle = 1;
-                const debris = triggerStage(vessel);
-                if (debris.length > 0) {
-                  allVesselsRef.current = [...allVesselsRef.current, ...debris];
-                }
-              } else if (destinationId === vessel.soiBodyId) {
-                vessel.sasMode = 'LANDING';
-              } else {
-                vessel.sasMode = 'TARGET';
-              }
-            }}
+            onStartAutoLanding={handleStartAutoLanding}
             onStopAutoLanding={() => {
               const vessel = activeVesselRef.current;
               if (!vessel) return;
               vessel.autoLanding = false;
+              vessel.destinationArrivalTime = undefined;
               if (vessel.sasMode === 'LANDING' || vessel.sasMode === 'TARGET') {
                 vessel.sasMode = 'HOLD';
               }
@@ -951,6 +958,7 @@ export function App() {
                   sceneRef.current?.setMapFocus(id);
                 }
               }}
+              onStartDestinationMission={handleStartAutoLanding}
               onCloseMap={() => setMode('flight')}
             />
           )}

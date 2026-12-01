@@ -11,7 +11,9 @@ import {
 } from '../math3d';
 import {
   getDestinationGuidance,
+  getDestinationTransferDuration,
   getSasTargetDirection,
+  solveLambertDepartureVelocity,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
   stepVesselPhysics,
@@ -341,6 +343,40 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(Math.hypot(direction!.x, direction!.y, direction!.z)).toBeCloseTo(1, 5);
   });
 
+  it('solves a quarter-orbit Lambert transfer without turning toward the target position', () => {
+    const radius = 7_000_000;
+    const mu = 3.986004418e14;
+    const circularSpeed = Math.sqrt(mu / radius);
+    const quarterPeriod = (Math.PI * 0.5 * radius) / circularSpeed;
+    const departureVelocity = solveLambertDepartureVelocity(
+      { x: radius, y: 0, z: 0 },
+      { x: 0, y: 0, z: radius },
+      quarterPeriod,
+      mu,
+      -1
+    );
+
+    expect(departureVelocity).not.toBeNull();
+    expect(departureVelocity!.x).toBeCloseTo(0, 3);
+    expect(departureVelocity!.y).toBeCloseTo(0, 3);
+    expect(departureVelocity!.z).toBeCloseTo(circularSpeed, 3);
+  });
+
+  it('uses a planet transfer window longer than the old short-range pursuit horizon', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    triggerStage(vessel);
+    const transferDuration = getDestinationTransferDuration(vessel, 'mars');
+    const guidance = getDestinationGuidance(vessel, 'mars', 0);
+
+    expect(transferDuration).toBeGreaterThan(120_000);
+    expect(vessel.destinationArrivalTime).toBeCloseTo(transferDuration, 5);
+    expect(guidance).not.toBeNull();
+    expect(Number.isFinite(guidance!.direction.x)).toBe(true);
+    expect(Number.isFinite(guidance!.throttle)).toBe(true);
+    expect(guidance!.throttle).toBeGreaterThanOrEqual(0);
+    expect(guidance!.throttle).toBeLessThanOrEqual(1);
+  });
+
   it('guides an active engine toward the destination using its moving orbital state', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
     triggerStage(vessel);
@@ -354,6 +390,22 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       guidance!.direction.z
     )).toBeCloseTo(1, 5);
     expect(guidance!.distance).toBeGreaterThan(0);
+  });
+
+  it('uses the destination orbital direction when departing from a radial surface position', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    triggerStage(vessel);
+    const guidance = getDestinationGuidance(vessel, 'moon', 0);
+
+    expect(guidance).not.toBeNull();
+    expect(Number.isFinite(guidance!.direction.x)).toBe(true);
+    expect(Number.isFinite(guidance!.direction.y)).toBe(true);
+    expect(Number.isFinite(guidance!.direction.z)).toBe(true);
+    expect(Math.hypot(
+      guidance!.direction.x,
+      guidance!.direction.y,
+      guidance!.direction.z
+    )).toBeCloseTo(1, 5);
   });
 
   it('calculates landing throttle from descent speed and destination gravity', () => {

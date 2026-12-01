@@ -148,6 +148,7 @@ export interface VesselState {
   throttle: number;
   sasMode: SasMode;
   autoLanding: boolean;
+  destinationArrivalTime?: number;
   rcsEnabled: boolean;
   gearDeployed: boolean;
   solarDeployed: boolean;
