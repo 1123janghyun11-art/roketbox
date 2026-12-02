@@ -355,15 +355,9 @@ export const VabUI: React.FC<VabUIProps> = ({
   return (
     <div className="builder-shell">
       <header className="builder-header">
-        <div className="builder-brand">
+        <div className="builder-brand builder-brand-logo-only">
           <div className="builder-brand-mark">
-            <img src="/favicon.svg" alt="" className="h-full w-full object-contain" />
-          </div>
-          <div>
-            <div className="builder-brand-name">roket box</div>
-            <div className="builder-brand-caption">
-              {lang === 'ko' ? '야외 로켓 제작소' : 'OUTDOOR ROCKET WORKSHOP'}
-            </div>
+            <img src="/favicon.svg" alt="roket box" className="h-full w-full object-contain" />
           </div>
         </div>
 

@@ -189,6 +189,9 @@ export function App() {
       .querySelector<HTMLMetaElement>('meta[property="og:locale"]')
       ?.setAttribute('content', metadata.locale);
     document
+      .querySelector<HTMLMetaElement>('meta[property="og:locale:alternate"]')
+      ?.setAttribute('content', lang === 'ko' ? 'en_US' : 'ko_KR');
+    document
       .querySelector<HTMLMetaElement>('meta[name="twitter:title"]')
       ?.setAttribute('content', metadata.title);
     document
@@ -581,6 +584,10 @@ export function App() {
         vessel.throttle = 0.0;
       } else if (e.code === 'KeyT') {
         vessel.sasMode = vessel.sasMode === 'OFF' ? 'HOLD' : 'OFF';
+        vessel.sasHoldDirection =
+          vessel.sasMode === 'HOLD'
+            ? rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion)
+            : undefined;
       } else if (e.code === 'KeyR') {
         vessel.rcsEnabled = !vessel.rcsEnabled;
       } else if (e.code === 'KeyG') {
@@ -866,7 +873,13 @@ export function App() {
               }
             }}
             onSetSasMode={(m: SasMode) => {
-              if (activeVesselRef.current) activeVesselRef.current.sasMode = m;
+              const vessel = activeVesselRef.current;
+              if (!vessel) return;
+              vessel.sasMode = m;
+              vessel.sasHoldDirection =
+                m === 'HOLD'
+                  ? rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion)
+                  : undefined;
             }}
             onToggleGear={() => {
               if (activeVesselRef.current)

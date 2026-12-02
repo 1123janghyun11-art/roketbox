@@ -6,8 +6,10 @@ import {
   computeOrbitalElements,
   computeRocketStats,
   getBodyHeliocentricState,
+  quatFromAxisAngle,
   rotateVecByQuat,
   sampleOrbitTrajectory,
+  v3Dot,
 } from '../math3d';
 import {
   getDestinationGuidance,
@@ -182,6 +184,46 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       vessel.angularVelocity.z
     );
     expect(finalAngularSpeed).toBeLessThan(initialAngularSpeed * 0.1);
+  });
+
+  it('holds the manually tilted attitude after steering input is released', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.landed = false;
+    vessel.position.y += 100_000;
+    vessel.quaternion = quatFromAxisAngle({ x: 1, y: 0, z: 0 }, 0.35);
+
+    for (let i = 1; i <= 30; i++) {
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 1, yaw: 0, roll: 0 },
+        i * 0.05,
+        null,
+        new Set()
+      );
+    }
+
+    const heldDirection = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    expect(vessel.sasMode).toBe('HOLD');
+    expect(heldDirection.y).toBeLessThan(0.99);
+
+    for (let i = 31; i <= 130; i++) {
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 0, yaw: 0, roll: 0 },
+        i * 0.05,
+        null,
+        new Set()
+      );
+    }
+
+    const finalDirection = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    const directionDot =
+      heldDirection.x * finalDirection.x +
+      heldDirection.y * finalDirection.y +
+      heldDirection.z * finalDirection.z;
+    expect(directionDot).toBeGreaterThan(0.995);
   });
 
   it('rotates the nose toward the SAS pitch target instead of away from it', () => {
@@ -398,6 +440,13 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
 
     expect(isAutoAscentComplete(vessel)).toBe(true);
 
+    vessel.velocity = {
+      x: Math.sqrt(BODY_MAP.earth.mu / radius),
+      y: 200,
+      z: 0,
+    };
+    expect(isAutoAscentComplete(vessel)).toBe(false);
+
     vessel.velocity = { x: 0, y: Math.sqrt(BODY_MAP.earth.mu / radius), z: 0 };
     expect(isAutoAscentComplete(vessel)).toBe(false);
 
@@ -410,7 +459,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
 
     vessel.autoLaunchBodyId = 'earth';
     vessel.soiBodyId = 'sun';
-    expect(isAutoAscentComplete(vessel)).toBe(false);
+    expect(isAutoAscentComplete(vessel)).toBe(true);
   });
 
   it('separates spent radial boosters without skipping the liquid core stage', () => {
@@ -474,6 +523,22 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(guidance!.throttle).toBeLessThanOrEqual(1);
   });
 
+  it('never applies a retrograde Lambert departure burn toward an outbound target', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const radius = BODY_MAP.earth.radius + 50_000;
+    vessel.landed = false;
+    vessel.position = { x: 0, y: radius, z: 0 };
+    vessel.velocity = { x: Math.sqrt(BODY_MAP.earth.mu / radius), y: 0, z: 0 };
+    triggerStage(vessel);
+
+    const guidance = getDestinationGuidance(vessel, 'moon', 0);
+    expect(guidance).not.toBeNull();
+    expect(
+      guidance!.throttle === 0 ||
+        v3Dot(guidance!.direction, vessel.velocity) > 0
+    ).toBe(true);
+  });
+
   it('guides an active engine toward the destination using its moving orbital state', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
     triggerStage(vessel);
@@ -487,6 +552,32 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       guidance!.direction.z
     )).toBeCloseTo(1, 5);
     expect(guidance!.distance).toBeGreaterThan(0);
+  });
+
+  it('points the active autopilot at its current transfer guidance target', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    triggerStage(vessel);
+    vessel.landed = false;
+    vessel.autoLanding = true;
+    vessel.sasMode = 'TARGET';
+    const guidance = getDestinationGuidance(vessel, 'moon', 0);
+    expect(guidance).not.toBeNull();
+
+    stepVesselPhysics(
+      vessel,
+      0.05,
+      { pitch: 0, yaw: 0, roll: 0 },
+      0.05,
+      'moon',
+      new Set()
+    );
+
+    const nose = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    expect(
+      nose.x * guidance!.direction.x +
+      nose.y * guidance!.direction.y +
+      nose.z * guidance!.direction.z
+    ).toBeGreaterThan(0.999);
   });
 
   it('uses the destination orbital direction when departing from a radial surface position', () => {

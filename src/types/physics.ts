@@ -143,6 +143,7 @@ export interface VesselState {
   quaternion: [number, number, number, number];
   /** Angular velocity in vessel local frame (rad/s) */
   angularVelocity: Vec3;
+  sasHoldDirection?: Vec3;
   parts: PartRuntimeState[];
   currentStage: number;
   maxStage: number;

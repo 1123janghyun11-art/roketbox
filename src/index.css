@@ -121,6 +121,11 @@ input[type="range"] {
   min-width: 190px;
 }
 
+.builder-brand.builder-brand-logo-only {
+  min-width: 40px;
+  gap: 0;
+}
+
 .builder-brand-mark {
   position: relative;
   overflow: hidden;
