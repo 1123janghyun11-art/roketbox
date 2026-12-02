@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { PARTS_MAP } from '../data/partsCatalog';
-import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
+import { BODY_MAP, VISIBLE_SOLAR_SYSTEM } from '../data/solarSystem';
 import { PartSkin } from '../types/parts';
 import {
   EncounterPrediction,
@@ -227,6 +227,17 @@ export class SceneController {
     this.vabScene.add(vabHemi, vabDir, vabRim);
 
     this.vabEnv = createVabEnvironment();
+    const vabGrid = new THREE.GridHelper(80, 160, 0x4b8790, 0x70969a);
+    vabGrid.position.y = 0.37;
+    const gridMaterials = Array.isArray(vabGrid.material)
+      ? vabGrid.material
+      : [vabGrid.material];
+    gridMaterials.forEach((material) => {
+      material.transparent = true;
+      material.opacity = 0.35;
+      material.depthWrite = false;
+    });
+    this.vabScene.add(vabGrid);
     this.vabScene.add(this.vabEnv.group);
     this.vabScene.add(this.vabRocketGroup);
     this.vabScene.add(this.vabGhostGroup);
@@ -258,7 +269,7 @@ export class SceneController {
     this.particleSystem = new SpaceParticleSystem(650);
     this.flightScene.add(this.particleSystem.points);
 
-    for (const body of SOLAR_SYSTEM) {
+    for (const body of VISIBLE_SOLAR_SYSTEM) {
       const bundle = createCelestialBodyMesh(body);
       this.planetBundles.set(body.id, bundle);
       this.flightScene.add(bundle.group);
@@ -276,7 +287,7 @@ export class SceneController {
     const mapStarfield = createStarfield(2200);
     this.mapScene.add(mapStarfield);
 
-    for (const body of SOLAR_SYSTEM) {
+    for (const body of VISIBLE_SOLAR_SYSTEM) {
       const mat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(body.orbitColor),
       });
@@ -825,6 +836,7 @@ export class SceneController {
         const dz = hit.point.z - targetPart.position[2];
         baseTheta = Math.atan2(dz, dx);
       }
+      snapY = Math.round(snapY * 4) / 4;
 
       const pRad = targetDef.width * 0.5;
       const cRad =
@@ -832,10 +844,10 @@ export class SceneController {
           ? newDef.width * 0.35
           : newDef.width * 0.5;
       const rDist = pRad + cRad;
-      const symId = this.symmetryCount > 1 ? `sym_${baseTime}` : undefined;
-
-      for (let i = 0; i < this.symmetryCount; i++) {
-        const th = baseTheta + (i / this.symmetryCount) * Math.PI * 2;
+      const count = Math.min(this.symmetryCount, 4);
+      const symId = count > 1 ? `sym_${baseTime}` : undefined;
+      for (let i = 0; i < count; i++) {
+        const th = baseTheta + (i / count) * Math.PI * 2;
         candidateParts.push({
           instanceId: `part_${baseTime}_${i}`,
           partId: newDef.id,
@@ -1131,7 +1143,7 @@ export class SceneController {
     // 3. Position all Celestial Bodies in Floating Origin coordinates
     // Distant bodies (> 1.2e8 m) are scaled cleanly onto the far sky sphere!
     const FAR_CLAMP = 1.8e8;
-    for (const body of SOLAR_SYSTEM) {
+    for (const body of VISIBLE_SOLAR_SYSTEM) {
       const bundle = this.planetBundles.get(body.id);
       if (!bundle) continue;
       const bodyHelio = getBodyHeliocentricState(body.id, simTime);
@@ -1373,7 +1385,7 @@ export class SceneController {
     const focusHelio = getBodyHeliocentricState(focusBody.id, simTime);
 
     // Position all bodies relative to focusBody
-    for (const body of SOLAR_SYSTEM) {
+    for (const body of VISIBLE_SOLAR_SYSTEM) {
       const mesh = this.mapBodies.get(body.id);
       if (!mesh) continue;
       const bHelio = getBodyHeliocentricState(body.id, simTime);

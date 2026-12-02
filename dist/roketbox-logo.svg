@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="360" viewBox="0 0 1280 360" fill="none">
+  <defs>
+    <linearGradient id="space" x1="20" y1="8" x2="340" y2="350" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#132944"/>
+      <stop offset="1" stop-color="#06101E"/>
+    </linearGradient>
+    <linearGradient id="hull" x1="117" y1="44" x2="224" y2="244" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F0FBFF"/>
+      <stop offset=".48" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#0369A1"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="174" y1="247" x2="174" y2="336" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FDE68A"/>
+      <stop offset=".55" stop-color="#FB923C"/>
+      <stop offset="1" stop-color="#F97316" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="wordmark" x1="410" y1="102" x2="1130" y2="270" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8FAFC"/>
+      <stop offset="1" stop-color="#BAE6FD"/>
+    </linearGradient>
+    <filter id="glow" x="85" y="214" width="180" height="150" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="13"/>
+    </filter>
+  </defs>
+  <rect x="8" y="8" width="344" height="344" rx="88" fill="url(#space)" stroke="#38BDF8" stroke-opacity=".35" stroke-width="3"/>
+  <g fill="#BAE6FD">
+    <circle cx="66" cy="82" r="3"/>
+    <circle cx="291" cy="72" r="2.5"/>
+    <circle cx="286" cy="253" r="3"/>
+    <circle cx="72" cy="274" r="2"/>
+  </g>
+  <ellipse cx="180" cy="178" rx="112" ry="43" transform="rotate(-27 180 178)" stroke="#7DD3FC" stroke-opacity=".5" stroke-width="2"/>
+  <circle cx="270" cy="143" r="10" fill="#FDE68A"/>
+  <circle cx="270" cy="143" r="17" stroke="#FDE68A" stroke-opacity=".35"/>
+  <ellipse cx="174" cy="285" rx="55" ry="43" fill="#FB923C" fill-opacity=".4" filter="url(#glow)"/>
+  <path d="M151 235c-5 29 1 61 23 101 22-40 28-72 23-101h-46Z" fill="url(#flame)"/>
+  <path d="M174 35c-31 34-48 83-48 141 0 34 8 61 24 80h48c16-19 24-46 24-80 0-58-17-107-48-141Z" fill="url(#hull)" stroke="#E0F2FE" stroke-width="5"/>
+  <path d="m132 166-48 39-9 58 67-35m64-62 48 39 9 58-67-35" fill="#0284C7" stroke="#BAE6FD" stroke-width="4" stroke-linejoin="round"/>
+  <circle cx="174" cy="136" r="20" fill="#07111F" stroke="#E0F2FE" stroke-width="5"/>
+  <path d="M170 212h8m-8 12h8" stroke="#E0F2FE" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/>
+  <path d="M417 111h60" stroke="#22D3EE" stroke-width="5" stroke-linecap="round"/>
+  <text x="417" y="158" fill="#A5F3FC" font-family="Inter, Arial, sans-serif" font-size="21" font-weight="700" letter-spacing="7">BUILD · LAUNCH · EXPLORE</text>
+  <text x="407" y="262" fill="url(#wordmark)" font-family="Inter, Arial, sans-serif" font-size="100" font-weight="800" letter-spacing="-5">roket box</text>
+  <text x="417" y="310" fill="#94A3B8" font-family="Inter, Arial, sans-serif" font-size="21" font-weight="500" letter-spacing="2">3D ROCKET BUILDER  ·  SPACE FLIGHT SIMULATOR</text>
+</svg>

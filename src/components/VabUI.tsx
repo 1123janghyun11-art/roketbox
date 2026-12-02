@@ -356,7 +356,9 @@ export const VabUI: React.FC<VabUIProps> = ({
     <div className="builder-shell">
       <header className="builder-header">
         <div className="builder-brand">
-          <div className="builder-brand-mark"><Rocket className="h-5 w-5" /></div>
+          <div className="builder-brand-mark">
+            <img src="/favicon.svg" alt="" className="h-full w-full object-contain" />
+          </div>
           <div>
             <div className="builder-brand-name">roket box</div>
             <div className="builder-brand-caption">
@@ -674,7 +676,7 @@ export const VabUI: React.FC<VabUIProps> = ({
                 <div className="builder-tool-row">
                   <span>{lang === 'ko' ? '대칭 배치' : 'Radial symmetry'}</span>
                   <div className="builder-segmented">
-                    {[1, 2, 3, 4, 6].map((count) => (
+                    {(activeCat === 'tanks' ? [1, 2, 3, 4] : [1, 2, 3, 4, 6]).map((count) => (
                       <button
                         type="button"
                         key={count}

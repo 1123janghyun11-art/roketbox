@@ -7,13 +7,16 @@ import { PARTS_MAP } from './data/partsCatalog';
 import { PRESET_BLUEPRINTS } from './data/presets';
 import { BODY_MAP } from './data/solarSystem';
 import { spaceAudio } from './engine/audio';
-import { computeRocketStats } from './engine/math3d';
+import { computeRocketStats, rotateVecByQuat, v3Dot } from './engine/math3d';
 import { CameraPreset, GameMode, SceneController } from './engine/SceneController';
 import {
   ControlInput,
+  getAutoAscentGuidance,
   getDestinationGuidance,
+  hasEnginePropellant,
   isAutoAscentComplete,
   isLandingApproach,
+  shouldAutoStageSpentBoosters,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
   stepVesselPhysics,
@@ -230,41 +233,37 @@ export function App() {
           if (selectedTarget === vessel.soiBodyId) {
             vessel.sasMode = 'LANDING';
           } else {
-            if (vessel.landed || !isAutoAscentComplete(vessel)) {
+            if (
+              vessel.landed ||
+              (!vessel.autoAscentComplete && !isAutoAscentComplete(vessel))
+            ) {
               vessel.sasMode = 'ASCENT';
-              vessel.throttle = 1;
+              vessel.throttle = getAutoAscentGuidance(
+                vessel,
+                selectedTarget,
+                simTimeRef.current
+              ).throttle;
             } else {
-              delete vessel.autoLaunchBodyId;
+              vessel.autoAscentComplete = true;
               vessel.sasMode = 'TARGET';
               const guidance = getDestinationGuidance(
                 vessel,
                 selectedTarget,
                 simTimeRef.current
               );
-              vessel.throttle = guidance?.throttle ?? 0;
+              const nose = rotateVecByQuat(
+                { x: 0, y: 1, z: 0 },
+                vessel.quaternion
+              );
+              const alignment = guidance
+                ? Math.max(0, v3Dot(nose, guidance.direction))
+                : 0;
+              vessel.throttle = (guidance?.throttle ?? 0) * alignment ** 2;
             }
           }
 
           const usableEngineActive = vessel.parts.some((part) => {
-            const def = PARTS_MAP[part.partId];
-            return (
-              !part.destroyed &&
-              !part.decoupled &&
-              part.activeEngine &&
-              (def?.fuelType === 'solid'
-                ? part.fuelRemaining > 1e-6
-                : def?.fuelType === 'xenon'
-                  ? part.fuelRemaining > 1e-6 && vessel.electricCharge > 0.5
-                  : def?.category === 'engines' &&
-                    (def.fuelType === 'none' ||
-                      vessel.parts.some(
-                        (tank) =>
-                          !tank.destroyed &&
-                          !tank.decoupled &&
-                          tank.fuelRemaining > 1e-6 &&
-                          PARTS_MAP[tank.partId]?.fuelType === 'liquid'
-                      )))
-            );
+            return part.activeEngine && hasEnginePropellant(vessel, part);
           });
           const hasFutureEngine = vessel.parts.some(
             (part) =>
@@ -274,7 +273,10 @@ export function App() {
               part.stage >= vessel.currentStage &&
               PARTS_MAP[part.partId]?.stageAction === 'engine'
           );
-          if (!usableEngineActive && hasFutureEngine) {
+          if (
+            shouldAutoStageSpentBoosters(vessel) ||
+            (!usableEngineActive && hasFutureEngine)
+          ) {
             const stagedDebris = triggerStage(vessel);
             if (stagedDebris.length > 0) {
               allVesselsRef.current = [...allVesselsRef.current, ...stagedDebris];
@@ -716,6 +718,7 @@ export function App() {
     targetBodyIdRef.current = destinationId;
     setTargetBodyId(destinationId);
     vessel.autoLanding = true;
+    vessel.autoAscentComplete = false;
     delete vessel.destinationArrivalTime;
     vessel.autoLaunchBodyId = vessel.soiBodyId;
     vessel.gearDeployed = true;

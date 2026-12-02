@@ -510,3 +510,7 @@ export const SOLAR_SYSTEM: CelestialBodyDef[] = [
 export const BODY_MAP: Record<string, CelestialBodyDef> = Object.fromEntries(
   SOLAR_SYSTEM.map((b) => [b.id, b])
 );
+
+export const VISIBLE_SOLAR_SYSTEM = SOLAR_SYSTEM.filter((body) =>
+  ['earth', 'moon', 'mars'].includes(body.id)
+);

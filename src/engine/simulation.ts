@@ -197,6 +197,7 @@ export function spawnVesselFromBlueprint(
     throttle: 1,
     sasMode: 'SURFACE_UP',
     autoLanding: false,
+    autoAscentComplete: false,
     rcsEnabled: false,
     gearDeployed: false,
     solarDeployed: false,
@@ -294,6 +295,46 @@ function findAccessibleTanks(
   }
 
   return tanks;
+}
+
+export function hasEnginePropellant(
+  vessel: VesselState,
+  enginePart: PartRuntimeState
+): boolean {
+  const def = PARTS_MAP[enginePart.partId];
+  if (!def?.thrust || enginePart.destroyed || enginePart.decoupled) return false;
+
+  if (def.fuelType === 'none') return true;
+  if (def.fuelType === 'solid') return enginePart.fuelRemaining > 1e-6;
+  if (def.fuelType === 'xenon') {
+    return enginePart.fuelRemaining > 1e-6 && vessel.electricCharge > 0.5;
+  }
+  return findAccessibleTanks(vessel, enginePart).some(
+    (tank) => tank.fuelRemaining > 1e-6
+  );
+}
+
+export function shouldAutoStageSpentBoosters(vessel: VesselState): boolean {
+  const stageHasSeparators = vessel.parts.some((part) => {
+    if (part.destroyed || part.decoupled || part.stage !== vessel.currentStage) {
+      return false;
+    }
+    return PARTS_MAP[part.partId]?.stageAction === 'radial_decouple';
+  });
+  if (!stageHasSeparators) return false;
+
+  const spentSolidBoosters = vessel.parts.filter(
+    (part) =>
+      !part.destroyed &&
+      !part.decoupled &&
+      part.activeEngine &&
+      part.stage < vessel.currentStage &&
+      PARTS_MAP[part.partId]?.fuelType === 'solid'
+  );
+  return (
+    spentSolidBoosters.length > 0 &&
+    spentSolidBoosters.every((part) => part.fuelRemaining <= 1e-6)
+  );
 }
 
 export interface DestinationGuidance {
@@ -416,7 +457,11 @@ function getTargetOrbitAltitude(body: CelestialBodyDef): number {
 }
 
 export function isAutoAscentComplete(vessel: VesselState): boolean {
-  if (vessel.autoLaunchBodyId && vessel.soiBodyId !== vessel.autoLaunchBodyId) {
+  if (
+    vessel.autoLaunchBodyId &&
+    vessel.soiBodyId !== vessel.autoLaunchBodyId &&
+    vessel.soiBodyId !== 'sun'
+  ) {
     return true;
   }
 
@@ -435,51 +480,110 @@ export function isAutoAscentComplete(vessel: VesselState): boolean {
   const radialSpeed = v3Dot(surfaceVelocity, up);
   const specificEnergy =
     0.5 * v3Dot(surfaceVelocity, surfaceVelocity) - body.mu / radius;
-  if (specificEnergy >= 0 && radialSpeed > 0) return true;
 
   const tangentialVelocity = v3Sub(surfaceVelocity, v3Scale(up, radialSpeed));
   const circularSpeed = Math.sqrt(body.mu / Math.max(1, radius));
 
   return (
-    v3Len(tangentialVelocity) >= circularSpeed * 0.82 &&
-    radialSpeed >= -circularSpeed * 0.15 &&
-    radialSpeed <= circularSpeed * 0.8
+    specificEnergy < 0 &&
+    v3Len(tangentialVelocity) >= circularSpeed * 0.97 &&
+    Math.abs(radialSpeed) <= circularSpeed * 0.07
   );
 }
 
-function getAutoAscentDirection(
+export interface AscentGuidance {
+  direction: Vec3;
+  throttle: number;
+}
+
+export function getAutoAscentGuidance(
   vessel: VesselState,
   targetBodyId: string | null,
   simTime: number
-): Vec3 {
+): AscentGuidance {
   const body = BODY_MAP[vessel.soiBodyId];
   const up = v3Norm(vessel.position);
   const target = targetBodyId ? BODY_MAP[targetBodyId] : null;
-  const targetState = target?.parentId
+  const targetState = target?.parentId === body.id
     ? getBodyStateRelativeToParent(target, simTime)
     : null;
-  const tangentProjection = targetState
-    ? v3Sub(targetState.vel, v3Scale(up, v3Dot(targetState.vel, up)))
-    : { x: 0, y: 0, z: 0 };
+  const radius = v3Len(vessel.position);
+  const altitude = radius - body.radius;
+  const surfaceVelocity = v3Sub(
+    vessel.velocity,
+    v3Cross(getBodyAngularVelocity(body), vessel.position)
+  );
+  const radialSpeed = v3Dot(surfaceVelocity, up);
+  const currentTangent = v3Sub(surfaceVelocity, v3Scale(up, radialSpeed));
+  const referenceVelocity = v3Len(currentTangent) > 1
+    ? currentTangent
+    : targetState?.vel ?? currentTangent;
+  const tangentProjection = v3Sub(
+    referenceVelocity,
+    v3Scale(up, v3Dot(referenceVelocity, up))
+  );
+  const fallbackTangent = v3Cross(up, { x: 0, y: 0, z: 1 });
   const tangent = v3Len(tangentProjection) > 1e-4
     ? v3Norm(tangentProjection)
-    : v3Norm(v3Cross(up, { x: 0, y: 0, z: 1 }));
-
+    : v3Len(fallbackTangent) > 1e-4
+      ? v3Norm(fallbackTangent)
+      : { x: 1, y: 0, z: 0 };
   const targetAltitude = getTargetOrbitAltitude(body);
-  const turnStart = Math.max(1_000, targetAltitude * 0.08);
-  const turnEnd = targetAltitude * 0.8;
+  const remainingAltitude = Math.max(0, targetAltitude - altitude);
+  const gravity = body.mu / Math.max(1, radius * radius);
+  const targetRadialSpeed = Math.min(
+    80,
+    Math.sqrt(2 * gravity * remainingAltitude * 0.08)
+  );
+  const tangentialSpeed = v3Len(currentTangent);
+  const tangentialDeficit = Math.max(
+    0,
+    Math.sqrt(body.mu / Math.max(1, radius)) - tangentialSpeed
+  );
+  const radialDeficit = targetRadialSpeed - radialSpeed;
+  const velocityDeficit = v3Add(
+    v3Scale(tangent, tangentialDeficit),
+    v3Scale(up, radialDeficit)
+  );
+  const guidedDirection = v3Len(velocityDeficit) > 1
+    ? v3Norm(velocityDeficit)
+    : tangent;
+  const turnStart = Math.max(250, targetAltitude * 0.01);
+  const turnEnd = targetAltitude * 0.3;
   const progress = Math.max(
     0,
-    Math.min(1, (v3Len(vessel.position) - body.radius - turnStart) / (turnEnd - turnStart))
+    Math.min(1, (altitude - turnStart) / (turnEnd - turnStart))
   );
   const turn = progress * progress * (3 - 2 * progress);
-  const pitchRadians = turn * (85 * Math.PI / 180);
-  return v3Norm(
-    v3Add(
-      v3Scale(up, Math.cos(pitchRadians)),
-      v3Scale(tangent, Math.sin(pitchRadians))
-    )
+  const direction = v3Norm(
+    v3Add(v3Scale(up, 1 - turn), v3Scale(guidedDirection, turn))
   );
+  const atmosphereRatio = body.hasAtmosphere
+    ? Math.min(1, vessel.atmosphericDensity / Math.max(0.01, body.surfaceDensity))
+    : 0;
+  const thrust = vessel.parts.reduce((sum, part) => {
+    if (!part.activeEngine || !hasEnginePropellant(vessel, part)) return sum;
+    const def = PARTS_MAP[part.partId];
+    if (!def?.thrust) return sum;
+    const ispVac = def.ispVac ?? 320;
+    const isp = ispVac + ((def.ispSL ?? 250) - ispVac) * atmosphereRatio;
+    return sum + def.thrust * 1000 * (isp / ispVac);
+  }, 0);
+  const maxAcceleration = thrust / Math.max(50, vessel.totalMass * 1000);
+  const requiredDeltaV = v3Len(velocityDeficit);
+  const throttle = maxAcceleration > 1e-4
+    ? Math.max(
+        0,
+        Math.min(
+          1,
+          altitude < turnStart
+            ? 1
+            : requiredDeltaV / (maxAcceleration * 8)
+        )
+      )
+    : 0;
+
+  return { direction, throttle };
 }
 
 export function getDestinationGuidance(
@@ -509,15 +613,7 @@ export function getDestinationGuidance(
     const def = PARTS_MAP[part.partId];
     if (!def?.thrust) continue;
 
-    const hasPropellant =
-      def.fuelType === 'none' ||
-      (def.fuelType === 'solid' && part.fuelRemaining > 1e-6) ||
-      (def.fuelType === 'xenon' &&
-        part.fuelRemaining > 1e-6 &&
-        vessel.electricCharge > 0.5) ||
-      (def.fuelType === 'liquid' &&
-        findAccessibleTanks(vessel, part).some((tank) => tank.fuelRemaining > 1e-6));
-    if (hasPropellant) thrust += def.thrust * 1000;
+    if (hasEnginePropellant(vessel, part)) thrust += def.thrust * 1000;
   }
 
   const maxAcceleration = thrust / Math.max(50, vessel.totalMass * 1000);
@@ -776,7 +872,7 @@ export function getSasTargetDirection(
     case 'SURFACE_UP':
       return radialUp;
     case 'ASCENT':
-      return getAutoAscentDirection(vessel, targetBodyId, simTime);
+      return getAutoAscentGuidance(vessel, targetBodyId, simTime).direction;
     case 'PROGRADE':
       return v3Len(useVel) > 1.0 ? v3Norm(useVel) : radialUp;
     case 'RETROGRADE':
@@ -1398,6 +1494,7 @@ export function stepVesselPhysics(
       const aiTouchdown = vessel.autoLanding && targetBodyId === body.id;
       if (aiTouchdown) {
         vessel.autoLanding = false;
+        vessel.autoAscentComplete = false;
         vessel.destinationArrivalTime = undefined;
         vessel.throttle = 0;
         vessel.sasMode = 'HOLD';

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Crosshair, Eye, Globe2, X } from 'lucide-react';
-import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
+import { BODY_MAP, VISIBLE_SOLAR_SYSTEM } from '../data/solarSystem';
 import {
   formatDistance,
   formatTime,
@@ -72,7 +72,7 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
         </p>
 
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
-          {SOLAR_SYSTEM.map((b) => {
+          {VISIBLE_SOLAR_SYSTEM.map((b) => {
             const isFocused = focusBodyId === b.id;
             const isTarget = targetBodyId === b.id;
             const isMoon = b.type === 'moon';
@@ -143,6 +143,70 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
             );
           })}
         </div>
+      </div>
+
+      <div className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[min(420px,calc(100vw-2rem))] hud-panel rounded-2xl p-3">
+        <div className="flex items-center justify-between mb-1.5">
+          <span className="text-[10px] uppercase tracking-widest text-slate-400">
+            {lang === 'ko' ? '실시간 태양계 지도' : 'LIVE SYSTEM MAP'}
+          </span>
+          <span className="text-[10px] text-sky-300 mono">
+            {lang === 'ko' ? '실시간 위치' : 'LIVE POSITIONS'}
+          </span>
+        </div>
+        <svg
+          viewBox="0 0 420 150"
+          className="w-full h-auto"
+          role="img"
+          aria-label={lang === 'ko' ? '지구, 달, 화성과 로켓의 실시간 위치 및 목적지 경로' : 'Live positions of Earth, Moon, Mars, the rocket and destination route'}
+        >
+          <ellipse cx="210" cy="76" rx="33" ry="25" fill="none" stroke="#38bdf8" strokeOpacity=".25" />
+          <ellipse cx="210" cy="76" rx="96" ry="73" fill="none" stroke="#fb923c" strokeOpacity=".25" />
+          <circle cx="210" cy="76" r="4" fill="#fde68a" />
+          {(['earth', 'moon', 'mars'] as const).map((id) => {
+            const body = BODY_MAP[id];
+            const state = getBodyHeliocentricState(id, simTime);
+            const x = 210 + (state.pos.x / BODY_MAP.mars.semiMajorAxis) * 96;
+            const y = 76 + (state.pos.z / BODY_MAP.mars.semiMajorAxis) * 73;
+            const isMoon = id === 'moon';
+            const displayX = isMoon ? x + 7 : x;
+            const displayY = isMoon ? y - 5 : y;
+            return (
+              <g key={id}>
+                <circle
+                  cx={displayX}
+                  cy={displayY}
+                  r={isMoon ? 2.5 : 4}
+                  fill={id === 'earth' ? '#38bdf8' : isMoon ? '#cbd5e1' : '#fb923c'}
+                />
+                <text x={displayX + 6} y={displayY - 5} fill="#cbd5e1" fontSize="8">
+                  {lang === 'ko' ? body.nameKo : body.name}
+                </text>
+              </g>
+            );
+          })}
+          {(() => {
+            const x = 210 + (vesselHelioPos.x / BODY_MAP.mars.semiMajorAxis) * 96;
+            const y = 76 + (vesselHelioPos.z / BODY_MAP.mars.semiMajorAxis) * 73;
+            const target = targetBodyId ? BODY_MAP[targetBodyId] : null;
+            const targetState = target ? getBodyHeliocentricState(target.id, simTime) : null;
+            const targetX = targetState
+              ? 210 + (targetState.pos.x / BODY_MAP.mars.semiMajorAxis) * 96 + (target?.id === 'moon' ? 7 : 0)
+              : x;
+            const targetY = targetState
+              ? 76 + (targetState.pos.z / BODY_MAP.mars.semiMajorAxis) * 73 + (target?.id === 'moon' ? -5 : 0)
+              : y;
+            return (
+              <g>
+                {target && <line x1={x} y1={y} x2={targetX} y2={targetY} stroke="#34d399" strokeWidth="1.5" strokeDasharray="4 3" />}
+                <path d={`M ${x} ${y - 5} L ${x + 4} ${y + 4} L ${x - 4} ${y + 4} Z`} fill="#fff" stroke="#38bdf8" strokeWidth="1" />
+                <text x={x + 7} y={y + 11} fill="#e0f2fe" fontSize="8">
+                  {lang === 'ko' ? '로켓' : 'ROCKET'}
+                </text>
+              </g>
+            );
+          })()}
+        </svg>
       </div>
 
       {/* Right: Orbital Conic Readout & Target Telemetry */}

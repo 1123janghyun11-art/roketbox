@@ -14,6 +14,7 @@ import {
   getDestinationTransferDuration,
   getSasTargetDirection,
   isAutoAscentComplete,
+  shouldAutoStageSpentBoosters,
   solveLambertDepartureVelocity,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
@@ -389,7 +390,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(upperAscentDirection.y).toBeLessThan(0.2);
   });
 
-  it('does not hand off to interplanetary guidance until a stable parking orbit is reached', () => {
+  it('does not hand off from ascent on an unstable or escape trajectory', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
     const radius = BODY_MAP.earth.radius + 50_000;
     vessel.position = { x: 0, y: radius, z: 0 };
@@ -405,11 +406,38 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       y: Math.sqrt((2 * BODY_MAP.earth.mu) / radius) * 1.1,
       z: 0,
     };
-    expect(isAutoAscentComplete(vessel)).toBe(true);
+    expect(isAutoAscentComplete(vessel)).toBe(false);
 
     vessel.autoLaunchBodyId = 'earth';
     vessel.soiBodyId = 'sun';
-    expect(isAutoAscentComplete(vessel)).toBe(true);
+    expect(isAutoAscentComplete(vessel)).toBe(false);
+  });
+
+  it('separates spent radial boosters without skipping the liquid core stage', () => {
+    const vessel = spawnVesselFromBlueprint(
+      PRESET_BLUEPRINTS.find((blueprint) => blueprint.id === 'preset_lunar_lander')!,
+      0
+    );
+    triggerStage(vessel);
+    const boosters = vessel.parts.filter((part) => part.partId === 'engine_srb');
+    expect(boosters).toHaveLength(2);
+    expect(shouldAutoStageSpentBoosters(vessel)).toBe(false);
+
+    boosters.forEach((booster) => {
+      booster.fuelRemaining = 0;
+    });
+    expect(shouldAutoStageSpentBoosters(vessel)).toBe(true);
+
+    triggerStage(vessel);
+    expect(vessel.currentStage).toBe(2);
+    expect(shouldAutoStageSpentBoosters(vessel)).toBe(false);
+  });
+
+  it('allows compact fuel tanks to be placed as radial stage boosters', () => {
+    expect(PARTS_MAP.tank_s_short.radialAttachable).toBe(true);
+    expect(PARTS_MAP.tank_s_long.radialAttachable).toBe(true);
+    expect(PARTS_MAP.tank_s_short.radialMode).toBe('stack_side');
+    expect(PARTS_MAP.tank_s_long.radialMode).toBe('stack_side');
   });
 
   it('solves a quarter-orbit Lambert transfer without turning toward the target position', () => {

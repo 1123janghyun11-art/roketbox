@@ -18,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { PARTS_MAP } from '../data/partsCatalog';
-import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
+import { BODY_MAP, VISIBLE_SOLAR_SYSTEM } from '../data/solarSystem';
 import { CameraPreset } from '../engine/SceneController';
 import { formatDistance, formatTime, formatVelocity } from '../engine/math3d';
 import { Lang, TEXT } from '../i18n/strings';
@@ -158,7 +158,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
     vessel.maxElectricCharge > 0
       ? (vessel.electricCharge / vessel.maxElectricCharge) * 100
       : 0;
-  const landableBodies = SOLAR_SYSTEM.filter((candidate) => candidate.id !== 'sun');
+  const landableBodies = VISIBLE_SOLAR_SYSTEM;
 
   return (
     <div className="pointer-events-none fixed inset-0 flex flex-col justify-between z-10 p-3">
