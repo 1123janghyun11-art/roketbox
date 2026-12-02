@@ -411,6 +411,77 @@ export function getDestinationTransferDuration(
   );
 }
 
+function getTargetOrbitAltitude(body: CelestialBodyDef): number {
+  return Math.max(12_000, body.atmosphereHeight * 1.25, body.radius * 0.12);
+}
+
+export function isAutoAscentComplete(vessel: VesselState): boolean {
+  if (vessel.autoLaunchBodyId && vessel.soiBodyId !== vessel.autoLaunchBodyId) {
+    return true;
+  }
+
+  const body = BODY_MAP[vessel.soiBodyId];
+  if (!body) return false;
+
+  const radius = v3Len(vessel.position);
+  const altitude = radius - body.radius;
+  if (altitude < getTargetOrbitAltitude(body)) return false;
+
+  const up = v3Norm(vessel.position);
+  const surfaceVelocity = v3Sub(
+    vessel.velocity,
+    v3Cross(getBodyAngularVelocity(body), vessel.position)
+  );
+  const radialSpeed = v3Dot(surfaceVelocity, up);
+  const specificEnergy =
+    0.5 * v3Dot(surfaceVelocity, surfaceVelocity) - body.mu / radius;
+  if (specificEnergy >= 0 && radialSpeed > 0) return true;
+
+  const tangentialVelocity = v3Sub(surfaceVelocity, v3Scale(up, radialSpeed));
+  const circularSpeed = Math.sqrt(body.mu / Math.max(1, radius));
+
+  return (
+    v3Len(tangentialVelocity) >= circularSpeed * 0.82 &&
+    radialSpeed >= -circularSpeed * 0.15 &&
+    radialSpeed <= circularSpeed * 0.8
+  );
+}
+
+function getAutoAscentDirection(
+  vessel: VesselState,
+  targetBodyId: string | null,
+  simTime: number
+): Vec3 {
+  const body = BODY_MAP[vessel.soiBodyId];
+  const up = v3Norm(vessel.position);
+  const target = targetBodyId ? BODY_MAP[targetBodyId] : null;
+  const targetState = target?.parentId
+    ? getBodyStateRelativeToParent(target, simTime)
+    : null;
+  const tangentProjection = targetState
+    ? v3Sub(targetState.vel, v3Scale(up, v3Dot(targetState.vel, up)))
+    : { x: 0, y: 0, z: 0 };
+  const tangent = v3Len(tangentProjection) > 1e-4
+    ? v3Norm(tangentProjection)
+    : v3Norm(v3Cross(up, { x: 0, y: 0, z: 1 }));
+
+  const targetAltitude = getTargetOrbitAltitude(body);
+  const turnStart = Math.max(1_000, targetAltitude * 0.08);
+  const turnEnd = targetAltitude * 0.8;
+  const progress = Math.max(
+    0,
+    Math.min(1, (v3Len(vessel.position) - body.radius - turnStart) / (turnEnd - turnStart))
+  );
+  const turn = progress * progress * (3 - 2 * progress);
+  const pitchRadians = turn * (85 * Math.PI / 180);
+  return v3Norm(
+    v3Add(
+      v3Scale(up, Math.cos(pitchRadians)),
+      v3Scale(tangent, Math.sin(pitchRadians))
+    )
+  );
+}
+
 export function getDestinationGuidance(
   vessel: VesselState,
   targetBodyId: string,
@@ -704,6 +775,8 @@ export function getSasTargetDirection(
   switch (mode) {
     case 'SURFACE_UP':
       return radialUp;
+    case 'ASCENT':
+      return getAutoAscentDirection(vessel, targetBodyId, simTime);
     case 'PROGRADE':
       return v3Len(useVel) > 1.0 ? v3Norm(useVel) : radialUp;
     case 'RETROGRADE':
@@ -1196,7 +1269,7 @@ export function stepVesselPhysics(
       const localTarget = rotateVecByQuat(targetDir, invQ);
       // Desired nose is (0, 1, 0). Cross product gives rotation axis!
       // localTarget.z -> pitch around local X; -localTarget.x -> yaw around local Z
-      const errPitch = Math.atan2(-localTarget.z, localTarget.y);
+      const errPitch = Math.atan2(localTarget.z, localTarget.y);
       const errYaw = Math.atan2(localTarget.x, localTarget.y);
       ctrlPitch = Math.max(-1, Math.min(1, errPitch * 2.4 - vessel.angularVelocity.x * 1.6));
       ctrlYaw = Math.max(-1, Math.min(1, errYaw * 2.4 - vessel.angularVelocity.z * 1.6));

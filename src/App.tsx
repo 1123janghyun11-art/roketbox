@@ -12,7 +12,7 @@ import { CameraPreset, GameMode, SceneController } from './engine/SceneControlle
 import {
   ControlInput,
   getDestinationGuidance,
-  getDestinationTransferDuration,
+  isAutoAscentComplete,
   isLandingApproach,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
@@ -201,6 +201,13 @@ export function App() {
       onVabSelectPart: (id) => setSelectedInstanceId(id),
       onVabPlacePart: handleVabPlacePart,
       onFirstRender: () => setSceneReady(true),
+      onRequestMap: () => {
+        const focusBodyId = activeVesselRef.current?.soiBodyId ?? 'earth';
+        setMapFocusBodyId(focusBodyId);
+        ctrl.setMapFocus(focusBodyId);
+        setMode('map');
+      },
+      onRequestFlight: () => setMode('flight'),
     });
     sceneRef.current = ctrl;
 
@@ -223,11 +230,11 @@ export function App() {
           if (selectedTarget === vessel.soiBodyId) {
             vessel.sasMode = 'LANDING';
           } else {
-            const launchAltitude = Math.max(30_000, body.atmosphereHeight * 1.25);
-            if (vessel.landed || vessel.altitudeASL < launchAltitude) {
-              vessel.sasMode = 'SURFACE_UP';
+            if (vessel.landed || !isAutoAscentComplete(vessel)) {
+              vessel.sasMode = 'ASCENT';
               vessel.throttle = 1;
             } else {
+              delete vessel.autoLaunchBodyId;
               vessel.sasMode = 'TARGET';
               const guidance = getDestinationGuidance(
                 vessel,
@@ -706,15 +713,14 @@ export function App() {
   const handleStartAutoLanding = (destinationId: string) => {
     const vessel = activeVesselRef.current;
     if (!vessel) return;
-    const now = simTimeRef.current;
     targetBodyIdRef.current = destinationId;
     setTargetBodyId(destinationId);
     vessel.autoLanding = true;
-    vessel.destinationArrivalTime =
-      now + getDestinationTransferDuration(vessel, destinationId, now);
+    delete vessel.destinationArrivalTime;
+    vessel.autoLaunchBodyId = vessel.soiBodyId;
     vessel.gearDeployed = true;
     if (vessel.landed) {
-      vessel.sasMode = 'SURFACE_UP';
+      vessel.sasMode = 'ASCENT';
       vessel.throttle = 1;
       const debris = triggerStage(vessel);
       if (debris.length > 0) {

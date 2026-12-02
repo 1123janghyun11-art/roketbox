@@ -13,6 +13,7 @@ import {
   getDestinationGuidance,
   getDestinationTransferDuration,
   getSasTargetDirection,
+  isAutoAscentComplete,
   solveLambertDepartureVelocity,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
@@ -182,6 +183,26 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(finalAngularSpeed).toBeLessThan(initialAngularSpeed * 0.1);
   });
 
+  it('rotates the nose toward the SAS pitch target instead of away from it', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    vessel.landed = false;
+    vessel.position = { x: 0, y: 0, z: BODY_MAP.earth.radius + 50_000 };
+    vessel.altitudeASL = 50_000;
+    vessel.sasMode = 'RADIAL_OUT';
+
+    stepVesselPhysics(
+      vessel,
+      0.05,
+      { pitch: 0, yaw: 0, roll: 0 },
+      0.05,
+      null,
+      new Set()
+    );
+
+    const nose = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    expect(nose.z).toBeGreaterThan(0);
+  });
+
   it('computes accurate orbital elements for circular LEO', () => {
     const earth = BODY_MAP['earth'];
     const alt = 40_000;
@@ -341,6 +362,54 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     const direction = getSasTargetDirection(vessel, 'TARGET', 'neptune', 0);
     expect(direction).not.toBeNull();
     expect(Math.hypot(direction!.x, direction!.y, direction!.z)).toBeCloseTo(1, 5);
+  });
+
+  it('keeps AI pointed upward at liftoff and gradually turns toward orbit', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const initialDirection = getSasTargetDirection(vessel, 'ASCENT', 'moon', 0)!;
+    expect(initialDirection.y).toBeGreaterThan(0.999);
+    expect(isAutoAscentComplete(vessel)).toBe(false);
+
+    vessel.position = {
+      x: 0,
+      y: BODY_MAP.earth.radius + 25_000,
+      z: 0,
+    };
+    const turnedDirection = getSasTargetDirection(vessel, 'ASCENT', 'moon', 0)!;
+    expect(turnedDirection.y).toBeLessThan(0.95);
+    expect(turnedDirection.y).toBeGreaterThan(0);
+    expect(Math.hypot(
+      turnedDirection.x,
+      turnedDirection.y,
+      turnedDirection.z
+    )).toBeCloseTo(1, 5);
+
+    vessel.position.y = BODY_MAP.earth.radius + 35_000;
+    const upperAscentDirection = getSasTargetDirection(vessel, 'ASCENT', 'moon', 0)!;
+    expect(upperAscentDirection.y).toBeLessThan(0.2);
+  });
+
+  it('does not hand off to interplanetary guidance until a stable parking orbit is reached', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const radius = BODY_MAP.earth.radius + 50_000;
+    vessel.position = { x: 0, y: radius, z: 0 };
+    vessel.velocity = { x: Math.sqrt(BODY_MAP.earth.mu / radius), y: 0, z: 0 };
+
+    expect(isAutoAscentComplete(vessel)).toBe(true);
+
+    vessel.velocity = { x: 0, y: Math.sqrt(BODY_MAP.earth.mu / radius), z: 0 };
+    expect(isAutoAscentComplete(vessel)).toBe(false);
+
+    vessel.velocity = {
+      x: 0,
+      y: Math.sqrt((2 * BODY_MAP.earth.mu) / radius) * 1.1,
+      z: 0,
+    };
+    expect(isAutoAscentComplete(vessel)).toBe(true);
+
+    vessel.autoLaunchBodyId = 'earth';
+    vessel.soiBodyId = 'sun';
+    expect(isAutoAscentComplete(vessel)).toBe(true);
   });
 
   it('solves a quarter-orbit Lambert transfer without turning toward the target position', () => {

@@ -73,6 +73,8 @@ export class SceneController {
   private composer: EffectComposer;
   private bloomPass: UnrealBloomPass;
   private onFirstRender?: () => void;
+  private onRequestMap?: () => void;
+  private onRequestFlight?: () => void;
   private hasRenderedFrame = false;
 
   // Separate scenes for VAB, Flight, Map (clean isolation!)
@@ -96,8 +98,10 @@ export class SceneController {
   private isDragging = false;
   private isRightDrag = false;
   private isShiftPan = false;
+  private isModeTransitionPending = false;
   private dragStart = { x: 0, y: 0 };
   private dragMoved = false;
+  private activeSoiBodyId = 'earth';
 
   // VAB Objects
   private vabEnv: { group: THREE.Group };
@@ -157,12 +161,16 @@ export class SceneController {
       onVabSelectPart?: (id: string | null) => void;
       onVabPlacePart?: (placed: PlacedPart[]) => void;
       onFirstRender?: () => void;
+      onRequestMap?: () => void;
+      onRequestFlight?: () => void;
     }
   ) {
     this.container = container;
     this.onVabSelectPart = callbacks?.onVabSelectPart;
     this.onVabPlacePart = callbacks?.onVabPlacePart;
     this.onFirstRender = callbacks?.onFirstRender;
+    this.onRequestMap = callbacks?.onRequestMap;
+    this.onRequestFlight = callbacks?.onRequestFlight;
 
     const w = container.clientWidth || window.innerWidth;
     const h = container.clientHeight || window.innerHeight;
@@ -441,9 +449,35 @@ export class SceneController {
         e.preventDefault();
         const factor = e.deltaY > 0 ? 1.12 : 0.89;
         if (this.mode === 'map') {
-          this.mapCamDist = Math.max(50_000, Math.min(8.5e10, this.mapCamDist * factor));
+          const focusBody = BODY_MAP[this.mapFocusBodyId];
+          const minDistance = Math.max(50_000, focusBody.radius * 1.15);
+          const nextDistance = Math.max(
+            minDistance,
+            Math.min(8.5e12, this.mapCamDist * factor)
+          );
+          this.mapCamDist = nextDistance;
+
+          if (
+            e.deltaY < 0 &&
+            this.mapFocusBodyId === this.activeSoiBodyId &&
+            nextDistance <= minDistance &&
+            !this.isModeTransitionPending
+          ) {
+            this.isModeTransitionPending = true;
+            this.onRequestFlight?.();
+          }
         } else {
           this.camDist = Math.max(4.5, Math.min(260, this.camDist * factor));
+
+          if (
+            this.mode === 'flight' &&
+            e.deltaY > 0 &&
+            this.camDist >= 260 &&
+            !this.isModeTransitionPending
+          ) {
+            this.isModeTransitionPending = true;
+            this.onRequestMap?.();
+          }
         }
       },
       { passive: false }
@@ -463,6 +497,7 @@ export class SceneController {
 
   public setMode(mode: GameMode) {
     this.mode = mode;
+    this.isModeTransitionPending = false;
     const renderPass = this.composer.passes[0] as RenderPass;
     if (mode === 'vab') {
       renderPass.scene = this.vabScene;
@@ -491,7 +526,7 @@ export class SceneController {
         Math.min(body.soiRadius * 0.65, body.radius * 18)
       );
       if (bodyId === 'sun') {
-        this.mapCamDist = 6e11;
+        this.mapCamDist = 6e12;
       }
     }
   }
@@ -1016,6 +1051,7 @@ export class SceneController {
       return;
     }
 
+    this.activeSoiBodyId = activeVessel.soiBodyId;
     const activeSoiBody = BODY_MAP[activeVessel.soiBodyId];
     const activeSoiHelio = getBodyHeliocentricState(activeVessel.soiBodyId, simTime);
     const activeHelioPos = v3Add(activeSoiHelio.pos, activeVessel.position);
@@ -1345,7 +1381,7 @@ export class SceneController {
       mesh.position.set(rel.x, rel.y, rel.z);
 
       // Ensure distant bodies remain clickable/visible dots at solar-system zoom
-      const minVisualR = this.mapCamDist * 0.012;
+      const minVisualR = this.mapCamDist * 0.0012;
       const rVis = Math.max(body.radius, minVisualR);
       mesh.scale.setScalar(rVis);
 
@@ -1389,7 +1425,7 @@ export class SceneController {
       vesselRelFocus.y,
       vesselRelFocus.z
     );
-    const markerScale = this.mapCamDist * 0.014;
+    const markerScale = this.mapCamDist * 0.0035;
     this.mapVesselMarker.scale.setScalar(markerScale);
 
     const soiBody = BODY_MAP[activeVessel.soiBodyId];

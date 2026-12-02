@@ -8,6 +8,7 @@ export type SasMode =
   | 'NORMAL'
   | 'ANTI_NORMAL'
   | 'SURFACE_UP'
+  | 'ASCENT'
   | 'TARGET'
   | 'LANDING';
 
@@ -149,6 +150,7 @@ export interface VesselState {
   sasMode: SasMode;
   autoLanding: boolean;
   destinationArrivalTime?: number;
+  autoLaunchBodyId?: string;
   rcsEnabled: boolean;
   gearDeployed: boolean;
   solarDeployed: boolean;
