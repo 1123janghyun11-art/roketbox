@@ -348,7 +348,7 @@ export function solveLambertDepartureVelocity(
   endPosition: Vec3,
   flightTime: number,
   gravitationalParameter: number,
-  preferredAngularMomentum: number
+  preferredAngularMomentum: Vec3
 ): Vec3 | null {
   const startRadius = v3Len(startPosition);
   const endRadius = v3Len(endPosition);
@@ -360,9 +360,9 @@ export function solveLambertDepartureVelocity(
     return null;
   }
 
-  const crossY =
-    startPosition.z * endPosition.x - startPosition.x * endPosition.z;
-  const direction = crossY * preferredAngularMomentum >= 0 ? 1 : -1;
+  const transferPlaneNormal = v3Cross(startPosition, endPosition);
+  const direction =
+    v3Dot(transferPlaneNormal, preferredAngularMomentum) >= 0 ? 1 : -1;
   const a = direction * Math.sqrt(startRadius * endRadius * (1 + cosine));
   if (Math.abs(a) < 1e-8) return null;
 
@@ -533,6 +533,7 @@ export function getAutoAscentGuidance(
       ? v3Norm(fallbackTangent)
       : { x: 1, y: 0, z: 0 };
   const targetAltitude = getTargetOrbitAltitude(body);
+  const targetOrbitRadius = body.radius + targetAltitude;
   const remainingAltitude = Math.max(0, targetAltitude - altitude);
   const gravity = body.mu / Math.max(1, radius * radius);
   const targetRadialSpeed = Math.min(
@@ -540,14 +541,18 @@ export function getAutoAscentGuidance(
     Math.sqrt(2 * gravity * remainingAltitude * 0.08)
   );
   const tangentialSpeed = v3Len(currentTangent);
-  const tangentialDeficit = Math.max(
-    0,
-    Math.sqrt(body.mu / Math.max(1, radius)) - tangentialSpeed
+  const transferSemiMajorAxis = (radius + targetOrbitRadius) * 0.5;
+  const targetTangentialSpeed = Math.sqrt(
+    Math.max(
+      0,
+      body.mu * (2 / Math.max(1, radius) - 1 / transferSemiMajorAxis)
+    )
   );
-  const radialDeficit = Math.max(0, targetRadialSpeed - radialSpeed);
+  const tangentialError = targetTangentialSpeed - tangentialSpeed;
+  const radialError = targetRadialSpeed - radialSpeed;
   const velocityDeficit = v3Add(
-    v3Scale(tangent, tangentialDeficit),
-    v3Scale(up, radialDeficit)
+    v3Scale(tangent, tangentialError),
+    v3Scale(up, radialError)
   );
   const guidedDirection = v3Len(velocityDeficit) > 1
     ? v3Norm(velocityDeficit)
@@ -600,6 +605,11 @@ export function getDestinationGuidance(
 
   const centralBody = BODY_MAP[targetBody.parentId];
   if (!centralBody) return null;
+  if (vessel.destinationTransferTargetId !== targetBodyId) {
+    vessel.destinationTransferTargetId = targetBodyId;
+    vessel.destinationTransferVelocity = undefined;
+    vessel.destinationArrivalTime = undefined;
+  }
   const vesselState = getVesselStateRelativeToBody(vessel, centralBody.id, simTime);
   const targetState = getBodyStateRelativeToParent(targetBody, simTime);
   const distanceNow = v3Len(v3Sub(targetState.pos, vesselState.position));
@@ -626,10 +636,10 @@ export function getDestinationGuidance(
   const vesselAngularMomentum = v3Cross(
     vesselState.position,
     vesselState.velocity
-  ).y;
-  const targetAngularMomentum = v3Cross(targetState.pos, targetState.vel).y;
+  );
+  const targetAngularMomentum = v3Cross(targetState.pos, targetState.vel);
   const preferredAngularMomentum =
-    Math.abs(vesselAngularMomentum) > 1e-6
+    v3Len(vesselAngularMomentum) > 1e-6
       ? vesselAngularMomentum
       : targetAngularMomentum;
   if (
@@ -638,12 +648,31 @@ export function getDestinationGuidance(
   ) {
     vessel.destinationArrivalTime = simTime + nominalDuration;
   }
+  if (vessel.destinationTransferVelocity) {
+    const deltaVelocity = v3Sub(
+      vessel.destinationTransferVelocity,
+      vesselState.velocity
+    );
+    const requestedDeltaV = v3Len(deltaVelocity);
+    return {
+      direction: requestedDeltaV > 1e-3
+        ? v3Norm(deltaVelocity)
+        : v3Norm(v3Sub(targetState.pos, vesselState.position)),
+      throttle: maxAcceleration > 1e-4
+        ? Math.min(1, requestedDeltaV / (maxAcceleration * 5))
+        : 0,
+      distance: distanceNow,
+    };
+  }
   const solveTransferPlans = (flightTime: number) => {
     const targetFuture = getBodyStateRelativeToParent(
       targetBody,
       simTime + flightTime
     );
-    return [preferredAngularMomentum, -preferredAngularMomentum]
+    return [
+      preferredAngularMomentum,
+      v3Scale(preferredAngularMomentum, -1),
+    ]
       .map((angularMomentum) =>
         solveLambertDepartureVelocity(
           vesselState.position,
@@ -668,9 +697,11 @@ export function getDestinationGuidance(
     ? solveTransferPlans(currentFlightTime)
     : [];
   let transferPlans = currentPlans;
-  let transferPlan = currentPlans.find(
-    ({ deltaVelocity }) => v3Dot(deltaVelocity, vesselState.velocity) > 0
-  );
+  const selectProgradePlan = (plans: typeof currentPlans) =>
+    plans
+      .filter(({ deltaVelocity }) => v3Dot(deltaVelocity, vesselState.velocity) > 0)
+      .sort((a, b) => v3Len(a.deltaVelocity) - v3Len(b.deltaVelocity))[0];
+  let transferPlan = selectProgradePlan(currentPlans);
 
   if (!transferPlan) {
     const alternatePlans = [0.6, 0.8, 1, 1.2, 1.5, 2]
@@ -681,9 +712,7 @@ export function getDestinationGuidance(
       )
       .flatMap(solveTransferPlans);
     transferPlans = [...currentPlans, ...alternatePlans];
-    transferPlan = transferPlans
-      .filter(({ deltaVelocity }) => v3Dot(deltaVelocity, vesselState.velocity) > 0)
-      .sort((a, b) => v3Len(a.deltaVelocity) - v3Len(b.deltaVelocity))[0];
+    transferPlan = selectProgradePlan(transferPlans);
     if (transferPlan) {
       vessel.destinationArrivalTime = simTime + transferPlan.flightTime;
     }
@@ -708,6 +737,7 @@ export function getDestinationGuidance(
   }
 
   const deltaVelocity = transferPlan.deltaVelocity;
+  vessel.destinationTransferVelocity = transferPlan.velocity;
   const requestedDeltaV = v3Len(deltaVelocity);
   if (!vessel.destinationArrivalTime || currentFlightTime === null) {
     vessel.destinationArrivalTime = simTime + transferPlan.flightTime;
@@ -1444,6 +1474,10 @@ export function stepVesselPhysics(
     Math.abs(ctrlRoll) > 0.05;
 
   if (manualActive) {
+    const steeringGain = 0.3;
+    ctrlPitch *= steeringGain;
+    ctrlYaw *= steeringGain;
+    ctrlRoll *= steeringGain;
     vessel.autoLanding = false;
     if (vessel.sasMode !== 'OFF') vessel.sasMode = 'HOLD';
   }
@@ -1507,9 +1541,25 @@ export function stepVesselPhysics(
   vessel.angularVelocity.y += alphaY * dt;
   vessel.angularVelocity.z += alphaZ * dt;
 
+  if (manualActive) {
+    const maxManualAngularSpeed = 0.42;
+    vessel.angularVelocity.x = Math.max(
+      -maxManualAngularSpeed,
+      Math.min(maxManualAngularSpeed, vessel.angularVelocity.x)
+    );
+    vessel.angularVelocity.y = Math.max(
+      -maxManualAngularSpeed,
+      Math.min(maxManualAngularSpeed, vessel.angularVelocity.y)
+    );
+    vessel.angularVelocity.z = Math.max(
+      -maxManualAngularSpeed,
+      Math.min(maxManualAngularSpeed, vessel.angularVelocity.z)
+    );
+  }
+
   // Natural damping
   const dampingRate = manualActive
-    ? 0.25
+    ? 0.8
     : 2.5 + (vessel.sasMode !== 'OFF' ? 1.8 : 0);
   const damp = Math.exp(-dampingRate * dt);
   vessel.angularVelocity.x *= damp;
@@ -1610,6 +1660,8 @@ export function stepVesselPhysics(
         vessel.autoLanding = false;
         vessel.autoAscentComplete = false;
         vessel.destinationArrivalTime = undefined;
+        vessel.destinationTransferTargetId = undefined;
+        vessel.destinationTransferVelocity = undefined;
         vessel.throttle = 0;
         vessel.sasMode = 'HOLD';
       }

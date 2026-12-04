@@ -231,6 +231,8 @@ export function App() {
       if ((curMode === 'flight' || curMode === 'map') && vessel) {
         const body = BODY_MAP[vessel.soiBodyId];
         const selectedTarget = targetBodyIdRef.current;
+        let destinationDistance = Infinity;
+        let destinationAlignment = 1;
         if (vessel.autoLanding && selectedTarget && !vessel.landed && !vessel.crashed) {
           vessel.gearDeployed = true;
           if (selectedTarget === vessel.soiBodyId) {
@@ -254,6 +256,7 @@ export function App() {
                 selectedTarget,
                 simTimeRef.current
               );
+              destinationDistance = guidance?.distance ?? Infinity;
               const nose = rotateVecByQuat(
                 { x: 0, y: 1, z: 0 },
                 vessel.quaternion
@@ -261,6 +264,7 @@ export function App() {
               const alignment = guidance
                 ? Math.max(0, v3Dot(nose, guidance.direction))
                 : 0;
+              destinationAlignment = alignment;
               vessel.throttle = (guidance?.throttle ?? 0) * alignment ** 2;
             }
           }
@@ -303,7 +307,27 @@ export function App() {
         );
         const inAtmo = body.hasAtmosphere && vessel.altitudeASL < body.atmosphereHeight;
         const autoLandingActive = vessel.autoLanding;
-        const maxWarp = inAtmo || anyBurning || autoLandingActive ? 5 : 50000;
+        const target = selectedTarget ? BODY_MAP[selectedTarget] : null;
+        const aiCruising =
+          autoLandingActive &&
+          vessel.autoAscentComplete &&
+          selectedTarget !== vessel.soiBodyId &&
+          !inAtmo &&
+          !anyBurning &&
+          vessel.throttle <= 0.01 &&
+          destinationAlignment > 0.98 &&
+          Number.isFinite(destinationDistance) &&
+          target != null &&
+          destinationDistance > target.soiRadius * 2;
+        if (aiCruising && timeWarpRef.current === 1) {
+          timeWarpRef.current = 250;
+          setTimeWarp(250);
+        }
+        const maxWarp = inAtmo || anyBurning || (autoLandingActive && !aiCruising)
+          ? 5
+          : aiCruising
+            ? 250
+            : 50000;
 
         if (timeWarpRef.current > maxWarp) {
           timeWarpRef.current = 1;
@@ -727,6 +751,8 @@ export function App() {
     vessel.autoLanding = true;
     vessel.autoAscentComplete = false;
     delete vessel.destinationArrivalTime;
+    delete vessel.destinationTransferTargetId;
+    delete vessel.destinationTransferVelocity;
     vessel.autoLaunchBodyId = vessel.soiBodyId;
     vessel.gearDeployed = true;
     if (vessel.landed) {
@@ -868,6 +894,12 @@ export function App() {
               if (!vessel) return;
               vessel.autoLanding = false;
               vessel.destinationArrivalTime = undefined;
+              vessel.destinationTransferTargetId = undefined;
+              vessel.destinationTransferVelocity = undefined;
+              if (timeWarpRef.current > 5) {
+                timeWarpRef.current = 1;
+                setTimeWarp(1);
+              }
               if (vessel.sasMode === 'LANDING' || vessel.sasMode === 'TARGET') {
                 vessel.sasMode = 'HOLD';
               }

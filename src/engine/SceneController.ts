@@ -145,7 +145,7 @@ export class SceneController {
   // Map Objects
   private mapBodies = new Map<string, THREE.Mesh>();
   private mapOrbitLines = new Map<string, THREE.Line>();
-  private mapOrbitCachedIds = new Set<string>();
+  private mapOrbitPoints = new Map<string, Vec3[]>();
   private mapVesselOrbitLine: THREE.Line;
   private mapVesselMarker: THREE.Mesh;
   private mapApMarker: THREE.Mesh;
@@ -282,10 +282,8 @@ export class SceneController {
     earthBundle?.group.add(this.launchComplex.group);
 
     // Setup Map Scene
-    this.mapScene.background = new THREE.Color(0x03060f);
+    this.mapScene.background = new THREE.Color(0xe8eef2);
     this.mapScene.add(new THREE.AmbientLight(0xffffff, 1.1));
-    const mapStarfield = createStarfield(2200);
-    this.mapScene.add(mapStarfield);
 
     for (const body of VISIBLE_SOLAR_SYSTEM) {
       const mat = new THREE.MeshBasicMaterial({
@@ -298,9 +296,9 @@ export class SceneController {
       if (body.parentId) {
         const lineGeo = new THREE.BufferGeometry();
         const lineMat = new THREE.LineBasicMaterial({
-          color: new THREE.Color(body.orbitColor),
+          color: new THREE.Color(body.orbitColor).multiplyScalar(0.52),
           transparent: true,
-          opacity: 0.32,
+          opacity: 0.62,
         });
         const line = new THREE.Line(lineGeo, lineMat);
         line.frustumCulled = false;
@@ -533,9 +531,10 @@ export class SceneController {
     const body = BODY_MAP[bodyId];
     if (body) {
       this.mapCamDist = Math.max(
-        body.radius * 5.5,
-        Math.min(body.soiRadius * 0.65, body.radius * 18)
+        body.radius * 8,
+        Math.min(body.soiRadius * 0.65, body.radius * 42)
       );
+      if (bodyId === 'earth') this.mapCamDist = 28_000_000;
       if (bodyId === 'sun') {
         this.mapCamDist = 6e12;
       }
@@ -1141,7 +1140,7 @@ export class SceneController {
     }
 
     // 3. Position all Celestial Bodies in Floating Origin coordinates
-    // Distant bodies (> 1.2e8 m) are scaled cleanly onto the far sky sphere!
+    // Distant planets use a minimum apparent size so they remain visible in flight.
     const FAR_CLAMP = 1.8e8;
     for (const body of VISIBLE_SOLAR_SYSTEM) {
       const bundle = this.planetBundles.get(body.id);
@@ -1153,7 +1152,9 @@ export class SceneController {
       if (dist > FAR_CLAMP) {
         const s = FAR_CLAMP / dist;
         bundle.group.position.set(rel.x * s, rel.y * s, rel.z * s);
-        bundle.group.scale.setScalar(s);
+        const minimumSkyScale =
+          (FAR_CLAMP * 0.0045) / Math.max(1, body.radius);
+        bundle.group.scale.setScalar(Math.max(s, minimumSkyScale));
       } else {
         bundle.group.position.set(rel.x, rel.y, rel.z);
         bundle.group.scale.setScalar(1);
@@ -1383,6 +1384,13 @@ export class SceneController {
   ) {
     const focusBody = BODY_MAP[this.mapFocusBodyId] ?? BODY_MAP[activeVessel.soiBodyId];
     const focusHelio = getBodyHeliocentricState(focusBody.id, simTime);
+    const compressMapPosition = (position: Vec3): Vec3 => {
+      const distance = v3Len(position);
+      if (distance < 1e-6) return position;
+      const compressionScale = 1_000_000;
+      const compressedDistance = compressionScale * Math.log1p(distance / compressionScale);
+      return v3Scale(position, compressedDistance / distance);
+    };
 
     // Position all bodies relative to focusBody
     for (const body of VISIBLE_SOLAR_SYSTEM) {
@@ -1390,10 +1398,11 @@ export class SceneController {
       if (!mesh) continue;
       const bHelio = getBodyHeliocentricState(body.id, simTime);
       const rel = v3Sub(bHelio.pos, focusHelio.pos);
-      mesh.position.set(rel.x, rel.y, rel.z);
+      const mapRel = compressMapPosition(rel);
+      mesh.position.set(mapRel.x, mapRel.y, mapRel.z);
 
       // Ensure distant bodies remain clickable/visible dots at solar-system zoom
-      const minVisualR = this.mapCamDist * 0.0012;
+      const minVisualR = Math.max(12_000, this.mapCamDist * 0.0012);
       const rVis = Math.max(body.radius, minVisualR);
       mesh.scale.setScalar(rVis);
 
@@ -1405,38 +1414,39 @@ export class SceneController {
         mat.color.set(body.orbitColor);
       }
 
-      // Draw body's orbital ring around its parent (cached once!)
+      // Rebuild compressed orbit geometry as the selected focus moves.
       const orbitLine = this.mapOrbitLines.get(body.id);
       if (orbitLine && body.parentId) {
         const parentHelio = getBodyHeliocentricState(body.parentId, simTime);
         const parentRel = v3Sub(parentHelio.pos, focusHelio.pos);
-        if (!this.mapOrbitCachedIds.has(body.id)) {
+        let points = this.mapOrbitPoints.get(body.id);
+        if (!points) {
           const stateRel = getBodyStateRelativeToParent(body, 0);
           const parentDef = BODY_MAP[body.parentId];
-          const { points } = sampleOrbitTrajectory(
+          points = sampleOrbitTrajectory(
             stateRel.pos,
             stateRel.vel,
             parentDef.mu,
             parentDef.radius,
             1e12,
             128
-          );
-          const pts = points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-          orbitLine.geometry.dispose();
-          orbitLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
-          this.mapOrbitCachedIds.add(body.id);
+          ).points;
+          this.mapOrbitPoints.set(body.id, points);
         }
-        orbitLine.position.set(parentRel.x, parentRel.y, parentRel.z);
+        const pts = points.map((point) => {
+          const compressed = compressMapPosition(v3Add(parentRel, point));
+          return new THREE.Vector3(compressed.x, compressed.y, compressed.z);
+        });
+        orbitLine.geometry.dispose();
+        orbitLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+        orbitLine.position.set(0, 0, 0);
       }
     }
 
     // Active Vessel Marker & Orbit Conic
     const vesselRelFocus = v3Sub(activeHelioPos, focusHelio.pos);
-    this.mapVesselMarker.position.set(
-      vesselRelFocus.x,
-      vesselRelFocus.y,
-      vesselRelFocus.z
-    );
+    const mapVesselPosition = compressMapPosition(vesselRelFocus);
+    this.mapVesselMarker.position.set(mapVesselPosition.x, mapVesselPosition.y, mapVesselPosition.z);
     const markerScale = this.mapCamDist * 0.0035;
     this.mapVesselMarker.scale.setScalar(markerScale);
 
@@ -1452,15 +1462,20 @@ export class SceneController {
       soiBody.soiRadius,
       160
     );
-    const orbitPts = points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+    const orbitPts = points.map((point) => {
+      const compressed = compressMapPosition(v3Add(soiRelFocus, point));
+      return new THREE.Vector3(compressed.x, compressed.y, compressed.z);
+    });
     this.mapVesselOrbitLine.geometry.dispose();
     this.mapVesselOrbitLine.geometry = new THREE.BufferGeometry().setFromPoints(orbitPts);
-    this.mapVesselOrbitLine.position.set(soiRelFocus.x, soiRelFocus.y, soiRelFocus.z);
+    this.mapVesselOrbitLine.position.set(0, 0, 0);
 
     // SOI boundary ring around focused body
     if (Number.isFinite(focusBody.soiRadius)) {
       this.mapSoiRing.visible = true;
-      this.mapSoiRing.scale.setScalar(focusBody.soiRadius);
+      const compressedSoiRadius =
+        1_000_000 * Math.log1p(focusBody.soiRadius / 1_000_000);
+      this.mapSoiRing.scale.setScalar(compressedSoiRadius);
     } else {
       this.mapSoiRing.visible = false;
     }
@@ -1470,14 +1485,14 @@ export class SceneController {
     if (eMag > 0.005) {
       const eHat = v3Norm(elements.eccentricityVec);
       const rPe = soiBody.radius + elements.periapsisAlt;
-      const pePos = v3Add(soiRelFocus, v3Scale(eHat, rPe));
+      const pePos = compressMapPosition(v3Add(soiRelFocus, v3Scale(eHat, rPe)));
       this.mapPeMarker.visible = true;
       this.mapPeMarker.position.set(pePos.x, pePos.y, pePos.z);
       this.mapPeMarker.scale.setScalar(markerScale * 0.75);
 
       if (!elements.isHyperbolic && Number.isFinite(elements.apoapsisAlt)) {
         const rAp = soiBody.radius + elements.apoapsisAlt;
-        const apPos = v3Add(soiRelFocus, v3Scale(eHat, -rAp));
+        const apPos = compressMapPosition(v3Add(soiRelFocus, v3Scale(eHat, -rAp)));
         this.mapApMarker.visible = true;
         this.mapApMarker.position.set(apPos.x, apPos.y, apPos.z);
         this.mapApMarker.scale.setScalar(markerScale * 0.75);
@@ -1499,8 +1514,13 @@ export class SceneController {
     if (enc) {
       const targetHelio = getBodyHeliocentricState(enc.bodyId, simTime + enc.timeToEncounter);
       const encRel = v3Sub(targetHelio.pos, focusHelio.pos);
+      const mapEncounterPosition = compressMapPosition(encRel);
       this.mapEncounterMarker.visible = true;
-      this.mapEncounterMarker.position.set(encRel.x, encRel.y, encRel.z);
+      this.mapEncounterMarker.position.set(
+        mapEncounterPosition.x,
+        mapEncounterPosition.y,
+        mapEncounterPosition.z
+      );
       this.mapEncounterMarker.scale.setScalar(markerScale * 1.4);
       this.mapEncounterMarker.rotation.y = this.clockTime * 2.0;
     } else {

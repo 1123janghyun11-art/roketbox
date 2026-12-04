@@ -12,6 +12,7 @@ import {
   v3Dot,
 } from '../math3d';
 import {
+  getAutoAscentGuidance,
   getDestinationGuidance,
   getDestinationTransferDuration,
   getSasTargetDirection,
@@ -462,6 +463,21 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(isAutoAscentComplete(vessel)).toBe(true);
   });
 
+  it('brakes excess radial velocity to establish a stable target orbit', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    triggerStage(vessel);
+    vessel.landed = false;
+    const radius = BODY_MAP.earth.radius + 100_000;
+    const circularSpeed = Math.sqrt(BODY_MAP.earth.mu / radius);
+    vessel.position = { x: 0, y: radius, z: 0 };
+    vessel.velocity = { x: circularSpeed, y: 200, z: 0 };
+
+    const guidance = getAutoAscentGuidance(vessel, 'moon', 0);
+
+    expect(guidance.direction.y).toBeLessThan(0);
+    expect(guidance.throttle).toBeGreaterThan(0);
+  });
+
   it('separates spent radial boosters without skipping the liquid core stage', () => {
     const vessel = spawnVesselFromBlueprint(
       PRESET_BLUEPRINTS.find((blueprint) => blueprint.id === 'preset_lunar_lander')!,
@@ -499,7 +515,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       { x: 0, y: 0, z: radius },
       quarterPeriod,
       mu,
-      -1
+      { x: 0, y: -1, z: 0 }
     );
 
     expect(departureVelocity).not.toBeNull();
@@ -537,6 +553,39 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       guidance!.throttle === 0 ||
         v3Dot(guidance!.direction, vessel.velocity) > 0
     ).toBe(true);
+  });
+
+  it('chooses the lowest-delta-v prograde lunar transfer branch', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const radius = BODY_MAP.earth.radius + 50_000;
+    vessel.landed = false;
+    vessel.position = { x: 0, y: radius, z: 0 };
+    vessel.velocity = { x: Math.sqrt(BODY_MAP.earth.mu / radius), y: 0, z: 0 };
+    triggerStage(vessel);
+
+    const guidance = getDestinationGuidance(vessel, 'moon', 0);
+
+    expect(guidance).not.toBeNull();
+    expect(v3Dot(guidance!.direction, vessel.velocity)).toBeGreaterThan(0.5);
+  });
+
+  it('keeps the planned transfer burn direction stable while the vessel coasts', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
+    const radius = BODY_MAP.earth.radius + 50_000;
+    vessel.landed = false;
+    vessel.position = { x: 0, y: radius, z: 0 };
+    vessel.velocity = { x: Math.sqrt(BODY_MAP.earth.mu / radius), y: 0, z: 0 };
+    triggerStage(vessel);
+
+    const initial = getDestinationGuidance(vessel, 'moon', 0);
+    vessel.position = { x: 5_000, y: radius, z: 0 };
+    const afterCoast = getDestinationGuidance(vessel, 'moon', 10);
+
+    expect(initial).not.toBeNull();
+    expect(afterCoast).not.toBeNull();
+    expect(afterCoast!.direction.x).toBeCloseTo(initial!.direction.x, 8);
+    expect(afterCoast!.direction.y).toBeCloseTo(initial!.direction.y, 8);
+    expect(afterCoast!.direction.z).toBeCloseTo(initial!.direction.z, 8);
   });
 
   it('guides an active engine toward the destination using its moving orbital state', () => {
@@ -620,6 +669,99 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.throttle).toBeGreaterThan(0);
     expect(vessel.throttle).toBeLessThan(1);
   });
+
+  it('lands a fueled AI lander safely from a low lunar orbit', () => {
+    const blueprint = {
+      id: 'ai-lunar-landing-test',
+      name: 'AI lunar lander',
+      createdAt: 0,
+      parts: [
+        {
+          instanceId: 'pod',
+          partId: 'pod_mk1',
+          position: [0, 3, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: null,
+          attachType: 'root' as const,
+          stage: 2,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'tank',
+          partId: 'tank_s_short',
+          position: [0, 1, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'pod',
+          attachType: 'bottom' as const,
+          stage: 1,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'engine',
+          partId: 'engine_terrier',
+          position: [0, -0.5, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'bottom' as const,
+          stage: 0,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'leg-1',
+          partId: 'landing_leg',
+          position: [1, 0, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'radial' as const,
+          stage: 0,
+          skin: 'classic' as const,
+        },
+        {
+          instanceId: 'leg-2',
+          partId: 'landing_leg',
+          position: [-1, 0, 0] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number],
+          parentId: 'tank',
+          attachType: 'radial' as const,
+          stage: 0,
+          skin: 'classic' as const,
+        },
+      ],
+    };
+    const vessel = spawnVesselFromBlueprint(blueprint);
+    const altitude = 100_000;
+    const orbitalRadius = BODY_MAP.moon.radius + altitude;
+    vessel.soiBodyId = 'moon';
+    vessel.landed = false;
+    vessel.position = { x: orbitalRadius, y: 0, z: 0 };
+    vessel.velocity = {
+      x: 0,
+      y: 0,
+      z: Math.sqrt(BODY_MAP.moon.mu / orbitalRadius),
+    };
+    vessel.altitudeASL = altitude;
+    vessel.altitudeAGL = altitude;
+    vessel.autoLanding = true;
+    vessel.gearDeployed = true;
+    vessel.sasMode = 'LANDING';
+    triggerStage(vessel);
+
+    const milestones = new Set<string>();
+    for (let frame = 0; frame < 120_000 && !vessel.landed && !vessel.crashed; frame++) {
+      stepVesselPhysics(
+        vessel,
+        0.05,
+        { pitch: 0, yaw: 0, roll: 0 },
+        frame * 0.05,
+        'moon',
+        milestones
+      );
+    }
+
+    expect(vessel.landed).toBe(true);
+    expect(vessel.crashed).toBe(false);
+    expect(vessel.autoLanding).toBe(false);
+  }, 30_000);
 
   it('applies thrust in the mounted direction for radial engines', () => {
     const blueprint = {
