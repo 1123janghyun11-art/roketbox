@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PARTS_MAP } from '../../data/partsCatalog';
 import { PRESET_BLUEPRINTS } from '../../data/presets';
-import { BODY_MAP } from '../../data/solarSystem';
+import { BODY_MAP, SOLAR_SYSTEM } from '../../data/solarSystem';
 import {
   computeOrbitalElements,
   computeRocketStats,
@@ -15,8 +15,10 @@ import {
   getAutoAscentGuidance,
   getDestinationGuidance,
   getDestinationTransferDuration,
+  hasEnginePropellant,
   getSasTargetDirection,
   isAutoAscentComplete,
+  isLandedAtDestination,
   shouldAutoStageSpentBoosters,
   solveLambertDepartureVelocity,
   spawnVesselFromBlueprint,
@@ -69,6 +71,46 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
   it('starts on the rotation axis so the vehicle has no sideways pad velocity', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
     expect(Math.hypot(vessel.velocity.x, vessel.velocity.y, vessel.velocity.z)).toBeLessThan(1e-8);
+  });
+
+  it('provides the same usable launch and touchdown site on every non-solar body', () => {
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
+      const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0, body.id);
+      const padElevation = sampleSurfaceElevation(
+        body,
+        EARTH_LAUNCHPAD_DIR.x,
+        EARTH_LAUNCHPAD_DIR.y,
+        EARTH_LAUNCHPAD_DIR.z
+      );
+
+      expect(vessel.soiBodyId).toBe(body.id);
+      expect(vessel.autoLaunchBodyId).toBe(body.id);
+      expect(vessel.landed).toBe(true);
+      expect(vessel.altitudeASL).toBeGreaterThan(0);
+      expect(vessel.altitudeASL).toBeLessThan(100);
+      expect(padElevation).toBeCloseTo(LAUNCHPAD_ELEVATION, 3);
+    }
+  });
+
+  it('does not start an AI launch when already landed at the selected destination', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0, 'moon');
+
+    expect(isLandedAtDestination(vessel, 'moon')).toBe(true);
+    expect(isLandedAtDestination(vessel, 'earth')).toBe(false);
+
+    vessel.landed = false;
+    expect(isLandedAtDestination(vessel, 'moon')).toBe(false);
+  });
+
+  it('recharges deployed solar arrays while advancing on rails', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0]);
+    vessel.electricCharge = 0;
+    vessel.solarDeployed = true;
+
+    stepVesselOnRails(vessel, 100, 100, new Set());
+
+    expect(vessel.parts.some((part) => part.solarProgress > 0.99)).toBe(true);
+    expect(vessel.electricCharge).toBeGreaterThan(0);
   });
 
   it('cuts off and separates the lower engine before igniting the replacement stage', () => {
@@ -325,12 +367,11 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     triggerStage(vessel);
     vessel.landed = false;
     vessel.autoLanding = true;
-    vessel.position = { x: earth.radius + 1000, y: 0, z: 0 };
-    const surfaceRotationSpeed = (2 * Math.PI) / earth.rotationPeriod;
+    vessel.position = { x: 0, y: earth.radius + 1000, z: 0 };
     vessel.velocity = {
       x: -50,
       y: 0,
-      z: -surfaceRotationSpeed * vessel.position.x,
+      z: 0,
     };
     vessel.altitudeAGL = 1000;
 
@@ -761,7 +802,132 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.landed).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
+    const landingAngle = Math.acos(
+      Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
+        vessel.position.x,
+        vessel.position.y,
+        vessel.position.z
+      )))
+    );
+    expect(landingAngle * BODY_MAP.moon.radius).toBeLessThan(100_000);
   }, 30_000);
+
+  it('autonomously flies the lunar preset from Earth to the lunar landing site', () => {
+    const targetBodyId = 'moon';
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[1], 0, 'earth');
+    vessel.autoLanding = true;
+    vessel.autoAscentComplete = false;
+    vessel.autoLaunchBodyId = 'earth';
+    vessel.gearDeployed = true;
+    vessel.throttle = 1;
+    triggerStage(vessel);
+
+    const milestones = new Set<string>();
+    let simTime = 0;
+    let warp = 1;
+    const frameDuration = 0.05;
+
+    for (
+      let frame = 0;
+      frame < 60_000 && (!vessel.landed || vessel.autoLanding) && !vessel.crashed;
+      frame++
+    ) {
+      let destinationDistance = Infinity;
+      let destinationAlignment = 1;
+      const body = BODY_MAP[vessel.soiBodyId];
+
+      if (vessel.autoLanding && !vessel.landed) {
+        if (targetBodyId === vessel.soiBodyId) {
+          vessel.sasMode = 'LANDING';
+        } else if (!vessel.autoAscentComplete && !isAutoAscentComplete(vessel)) {
+          vessel.sasMode = 'ASCENT';
+          vessel.throttle = getAutoAscentGuidance(vessel, targetBodyId, simTime).throttle;
+        } else {
+          vessel.autoAscentComplete = true;
+          vessel.sasMode = 'TARGET';
+          const guidance = getDestinationGuidance(vessel, targetBodyId, simTime);
+          destinationDistance = guidance?.distance ?? Infinity;
+          const nose = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+          destinationAlignment = guidance
+            ? Math.max(0, v3Dot(nose, guidance.direction))
+            : 0;
+          vessel.throttle = (guidance?.throttle ?? 0) * destinationAlignment ** 2;
+        }
+
+        const usableEngineActive = vessel.parts.some(
+          (part) => part.activeEngine && hasEnginePropellant(vessel, part)
+        );
+        const hasFutureEngine = vessel.parts.some(
+          (part) =>
+            !part.destroyed &&
+            !part.decoupled &&
+            !part.activeEngine &&
+            part.stage >= vessel.currentStage &&
+            PARTS_MAP[part.partId]?.stageAction === 'engine'
+        );
+        if (shouldAutoStageSpentBoosters(vessel) || (!usableEngineActive && hasFutureEngine)) {
+          triggerStage(vessel);
+        }
+      }
+
+      const anyBurning = vessel.parts.some(
+        (part) => part.activeEngine && part.currentThrottle > 0.01
+      );
+      const inAtmo = body.hasAtmosphere && vessel.altitudeASL < body.atmosphereHeight;
+      const target = BODY_MAP[targetBodyId];
+      const aiCruising =
+        vessel.autoLanding &&
+        vessel.autoAscentComplete &&
+        targetBodyId !== vessel.soiBodyId &&
+        !inAtmo &&
+        !anyBurning &&
+        vessel.throttle <= 0.01 &&
+        destinationAlignment > 0.98 &&
+        Number.isFinite(destinationDistance) &&
+        destinationDistance > target.soiRadius * 2;
+
+      if (aiCruising && warp === 1) warp = 250;
+      const maxWarp = inAtmo || anyBurning || (vessel.autoLanding && !aiCruising)
+        ? 5
+        : aiCruising
+          ? 250
+          : 50_000;
+      if (warp > maxWarp) warp = 1;
+
+      if (warp <= 5) {
+        const substeps = Math.max(2, warp * 2);
+        const dtStep = (frameDuration * warp) / substeps;
+        for (let substep = 0; substep < substeps; substep++) {
+          simTime += dtStep;
+          stepVesselPhysics(
+            vessel,
+            dtStep,
+            { pitch: 0, yaw: 0, roll: 0 },
+            simTime,
+            targetBodyId,
+            milestones
+          );
+        }
+      } else {
+        const warpDt = frameDuration * warp;
+        simTime += warpDt;
+        stepVesselOnRails(vessel, warpDt, simTime, milestones);
+      }
+    }
+
+    expect(vessel.landed).toBe(true);
+    expect(vessel.crashed).toBe(false);
+    expect(vessel.autoLanding).toBe(false);
+    expect(vessel.soiBodyId).toBe(targetBodyId);
+    const landingAngle = Math.acos(
+      Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
+        vessel.position.x,
+        vessel.position.y,
+        vessel.position.z
+      )))
+    );
+    expect(landingAngle * BODY_MAP.moon.radius).toBeLessThan(100_000);
+  }, 60_000);
 
   it('applies thrust in the mounted direction for radial engines', () => {
     const blueprint = {

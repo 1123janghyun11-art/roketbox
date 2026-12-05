@@ -4,7 +4,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { PARTS_MAP } from '../data/partsCatalog';
-import { BODY_MAP, VISIBLE_SOLAR_SYSTEM } from '../data/solarSystem';
+import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
 import { PartSkin } from '../types/parts';
 import {
   EncounterPrediction,
@@ -21,7 +21,8 @@ import {
   updateEnginePlume,
 } from './effects';
 import {
-  alignLaunchComplexToEarth,
+  alignLaunchComplexToBody,
+  cloneLaunchComplex,
   createCelestialBodyMesh,
   createLaunchComplex,
   createStarfield,
@@ -127,7 +128,7 @@ export class SceneController {
 
   // Flight Objects
   private planetBundles = new Map<string, PlanetMeshBundle>();
-  private launchComplex: LaunchComplexHandles;
+  private launchComplexes = new Map<string, LaunchComplexHandles>();
   private starfield: THREE.Points;
   private sunLight: THREE.DirectionalLight;
   private flightAmbient: THREE.HemisphereLight;
@@ -248,9 +249,9 @@ export class SceneController {
     this.vabScene.add(this.comMarker, this.cotMarker);
 
     // Setup Flight Scene
-    this.flightScene.background = new THREE.Color(0x02040a);
-    this.flightAmbient = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.45);
-    this.sunLight = new THREE.DirectionalLight(0xfffcf2, 2.6);
+    this.flightScene.background = new THREE.Color(0x101a2b);
+    this.flightAmbient = new THREE.HemisphereLight(0xb9d8ff, 0x38445a, 0.72);
+    this.sunLight = new THREE.DirectionalLight(0xfffcf2, 3.0);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 5;
@@ -269,23 +270,29 @@ export class SceneController {
     this.particleSystem = new SpaceParticleSystem(650);
     this.flightScene.add(this.particleSystem.points);
 
-    for (const body of VISIBLE_SOLAR_SYSTEM) {
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
       const bundle = createCelestialBodyMesh(body);
       this.planetBundles.set(body.id, bundle);
       this.flightScene.add(bundle.group);
     }
 
-    // Mount Launch Complex onto Earth's bundle!
-    this.launchComplex = createLaunchComplex();
-    alignLaunchComplexToEarth(this.launchComplex.group);
-    const earthBundle = this.planetBundles.get('earth');
-    earthBundle?.group.add(this.launchComplex.group);
+    const launchComplexTemplate = createLaunchComplex();
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
+      const bundle = this.planetBundles.get(body.id);
+      if (!bundle) continue;
+      const complex = body.id === 'earth'
+        ? launchComplexTemplate
+        : cloneLaunchComplex(launchComplexTemplate);
+      alignLaunchComplexToBody(complex.group, body);
+      bundle.group.add(complex.group);
+      this.launchComplexes.set(body.id, complex);
+    }
 
     // Setup Map Scene
     this.mapScene.background = new THREE.Color(0xe8eef2);
     this.mapScene.add(new THREE.AmbientLight(0xffffff, 1.1));
 
-    for (const body of VISIBLE_SOLAR_SYSTEM) {
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
       const mat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(body.orbitColor),
       });
@@ -1125,24 +1132,24 @@ export class SceneController {
       );
       const skyAlpha = Math.pow(1 - altT, 1.5) * (0.1 + 0.9 * dayFactor);
       const skyBase = new THREE.Color(soiBody.atmosphereColor);
-      const spaceCol = new THREE.Color(0x02040a);
+      const spaceCol = new THREE.Color(0x101a2b);
       const bg = spaceCol.clone().lerp(skyBase, skyAlpha * 0.85);
       this.flightScene.background = bg;
       (this.starfield.material as THREE.PointsMaterial).opacity = Math.max(
         0.04,
         1.0 - skyAlpha * 1.25
       );
-      this.flightAmbient.intensity = 0.28 + skyAlpha * 0.55;
+      this.flightAmbient.intensity = 0.58 + skyAlpha * 0.55;
     } else {
-      this.flightScene.background = new THREE.Color(0x02040a);
-      (this.starfield.material as THREE.PointsMaterial).opacity = 0.95;
-      this.flightAmbient.intensity = 0.3;
+      this.flightScene.background = new THREE.Color(0x101a2b);
+      (this.starfield.material as THREE.PointsMaterial).opacity = 1;
+      this.flightAmbient.intensity = 0.68;
     }
 
     // 3. Position all Celestial Bodies in Floating Origin coordinates
     // Distant planets use a minimum apparent size so they remain visible in flight.
     const FAR_CLAMP = 1.8e8;
-    for (const body of VISIBLE_SOLAR_SYSTEM) {
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
       const bundle = this.planetBundles.get(body.id);
       if (!bundle) continue;
       const bodyHelio = getBodyHeliocentricState(body.id, simTime);
@@ -1179,12 +1186,15 @@ export class SceneController {
     const anyEngineFiring = activeVessel.parts.some(
       (p) => p.activeEngine && p.currentThrottle > 0.05
     );
-    const armTarget = !activeVessel.landed || anyEngineFiring ? -0.95 : 0;
-    this.launchComplex.umbilicalArm.rotation.y +=
-      (armTarget - this.launchComplex.umbilicalArm.rotation.y) * Math.min(1, dt * 3);
-    this.launchComplex.crewWalkway.rotation.y +=
-      (armTarget - this.launchComplex.crewWalkway.rotation.y) * Math.min(1, dt * 2);
-    this.launchComplex.strobeLight.visible = Math.sin(this.clockTime * 4.5) > 0;
+    const launchComplex = this.launchComplexes.get(activeVessel.soiBodyId);
+    if (launchComplex) {
+      const armTarget = !activeVessel.landed || anyEngineFiring ? -0.95 : 0;
+      launchComplex.umbilicalArm.rotation.y +=
+        (armTarget - launchComplex.umbilicalArm.rotation.y) * Math.min(1, dt * 3);
+      launchComplex.crewWalkway.rotation.y +=
+        (armTarget - launchComplex.crewWalkway.rotation.y) * Math.min(1, dt * 2);
+      launchComplex.strobeLight.visible = Math.sin(this.clockTime * 4.5) > 0;
+    }
 
     // 4. Update all Vessel & Debris 3D transforms + animated parts + exhaust plumes
     for (const v of allVessels) {
@@ -1393,7 +1403,7 @@ export class SceneController {
     };
 
     // Position all bodies relative to focusBody
-    for (const body of VISIBLE_SOLAR_SYSTEM) {
+    for (const body of SOLAR_SYSTEM.filter((entry) => entry.id !== 'sun')) {
       const mesh = this.mapBodies.get(body.id);
       if (!mesh) continue;
       const bHelio = getBodyHeliocentricState(body.id, simTime);
@@ -1402,13 +1412,14 @@ export class SceneController {
       mesh.position.set(mapRel.x, mapRel.y, mapRel.z);
 
       // Ensure distant bodies remain clickable/visible dots at solar-system zoom
-      const minVisualR = Math.max(12_000, this.mapCamDist * 0.0012);
-      const rVis = Math.max(body.radius, minVisualR);
-      mesh.scale.setScalar(rVis);
+      const maxVisualR = Math.max(12_000, this.mapCamDist * 0.0025);
+      const rVis = Math.max(12_000, Math.min(body.radius, maxVisualR));
+      const isTarget = body.id === targetBodyId;
+      mesh.scale.setScalar(isTarget ? rVis * 1.65 : rVis);
 
       // Highlight target body
       const mat = mesh.material as THREE.MeshBasicMaterial;
-      if (body.id === targetBodyId) {
+      if (isTarget) {
         mat.color.setHex(0x4ade80);
       } else {
         mat.color.set(body.orbitColor);

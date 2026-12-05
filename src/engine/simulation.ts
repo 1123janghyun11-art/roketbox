@@ -69,6 +69,48 @@ export function getBodyAngularVelocity(body: CelestialBodyDef): Vec3 {
   return { x: 0, y: (2 * Math.PI) / body.rotationPeriod, z: 0 };
 }
 
+function updateSolarSystems(vessel: VesselState, dt: number, simTime: number) {
+  for (const part of vessel.parts) {
+    if (part.destroyed || part.decoupled) continue;
+    if (PARTS_MAP[part.partId]?.meshVariant !== 'solar_panel') continue;
+    const target = vessel.solarDeployed ? 1 : 0;
+    part.solarDeployed = vessel.solarDeployed;
+    part.solarProgress += (target - part.solarProgress) * Math.min(1, dt * 2.5);
+  }
+
+  const body = BODY_MAP[vessel.soiBodyId];
+  if (!body) return;
+  const bodyHeliocentric = getBodyHeliocentricState(body.id, simTime);
+  const vesselHeliocentric = v3Add(bodyHeliocentric.pos, vessel.position);
+  const sunPosition = getBodyHeliocentricState('sun', simTime).pos;
+  const sunOffset = v3Sub(sunPosition, vesselHeliocentric);
+  const sunDistance = Math.max(1, v3Len(sunOffset));
+  const sunDirection = v3Scale(sunOffset, 1 / sunDistance);
+
+  const shadowDistance = -v3Dot(vessel.position, sunDirection);
+  const closestBodyDistance = shadowDistance > 0
+    ? v3Len(v3Add(vessel.position, v3Scale(sunDirection, shadowDistance)))
+    : Infinity;
+  const inBodyShadow = shadowDistance > 0 && closestBodyDistance < body.radius;
+  const earthOrbitRadius = BODY_MAP.earth.semiMajorAxis;
+  const sunlight = inBodyShadow
+    ? 0
+    : Math.min(25, (earthOrbitRadius / sunDistance) ** 2);
+
+  const solarGeneration = vessel.parts.reduce((total, part) => {
+    if (part.destroyed || part.decoupled || part.solarProgress <= 0.01) return total;
+    return total + (PARTS_MAP[part.partId]?.solarPower ?? 0) * part.solarProgress;
+  }, 0) * sunlight;
+
+  vessel.electricCharge = Math.max(
+    0,
+    Math.min(
+      vessel.maxElectricCharge,
+      vessel.electricCharge + (solarGeneration - 0.15) * dt
+    )
+  );
+}
+
 /**
  * Compute quaternion that aligns local +Y with targetDir (unit vector).
  */
@@ -131,9 +173,10 @@ export function computeVesselGeometryFrame(parts: PlacedPart[]): {
  */
 export function spawnVesselFromBlueprint(
   blueprint: RocketBlueprint,
-  simTime = 0
+  simTime = 0,
+  launchBodyId = 'earth'
 ): VesselState {
-  const earth = BODY_MAP['earth'];
+  const body = BODY_MAP[launchBodyId] ?? BODY_MAP.earth;
   const frame = computeVesselGeometryFrame(blueprint.parts);
 
   const runtimeParts: PartRuntimeState[] = blueprint.parts.map((p) => {
@@ -173,12 +216,12 @@ export function spawnVesselFromBlueprint(
 
   // Height of CoM above lowest point on the rocket
   const comHeightAboveBottom = frame.com.y - frame.minY;
-  const rMag = earth.radius + LAUNCHPAD_ELEVATION + comHeightAboveBottom;
+  const rMag = body.radius + LAUNCHPAD_ELEVATION + comHeightAboveBottom;
 
-  const spin = getBodySpinAngle(earth, simTime);
+  const spin = getBodySpinAngle(body, simTime);
   const upDir = rotateY(EARTH_LAUNCHPAD_DIR, spin);
   const pos = v3Scale(upDir, rMag);
-  const omega = getBodyAngularVelocity(earth);
+  const omega = getBodyAngularVelocity(body);
   const vel = v3Cross(omega, pos);
   const quat = quatAlignYTo(upDir);
 
@@ -186,7 +229,7 @@ export function spawnVesselFromBlueprint(
     id: `vessel_${Date.now()}`,
     name: blueprint.name,
     isDebris: false,
-    soiBodyId: 'earth',
+    soiBodyId: body.id,
     position: pos,
     velocity: vel,
     quaternion: quat,
@@ -198,6 +241,7 @@ export function spawnVesselFromBlueprint(
     sasMode: 'SURFACE_UP',
     autoLanding: false,
     autoAscentComplete: false,
+    autoLaunchBodyId: body.id,
     rcsEnabled: false,
     gearDeployed: false,
     solarDeployed: false,
@@ -215,7 +259,7 @@ export function spawnVesselFromBlueprint(
     machNumber: 0,
     maxPartTemp: 293,
     heatFlux: 0,
-    atmosphericDensity: earth.surfaceDensity,
+    atmosphericDensity: body.hasAtmosphere ? body.surfaceDensity : 0,
     landed: true,
     splashed: false,
     crashed: false,
@@ -466,19 +510,17 @@ export function isAutoAscentComplete(vessel: VesselState): boolean {
 
   const radius = v3Len(vessel.position);
   const altitude = radius - body.radius;
-  if (altitude < getTargetOrbitAltitude(body)) return false;
+  const targetOrbitAltitude = getTargetOrbitAltitude(body);
+  if (altitude < targetOrbitAltitude) return false;
 
   const up = v3Norm(vessel.position);
-  const surfaceVelocity = v3Sub(
-    vessel.velocity,
-    v3Cross(getBodyAngularVelocity(body), vessel.position)
-  );
-  const radialSpeed = v3Dot(surfaceVelocity, up);
+  const orbitalVelocity = vessel.velocity;
+  const radialSpeed = v3Dot(orbitalVelocity, up);
   const specificEnergy =
-    0.5 * v3Dot(surfaceVelocity, surfaceVelocity) - body.mu / radius;
+    0.5 * v3Dot(orbitalVelocity, orbitalVelocity) - body.mu / radius;
   if (specificEnergy >= 0) return false;
 
-  const angularMomentum = v3Len(v3Cross(vessel.position, surfaceVelocity));
+  const angularMomentum = v3Len(v3Cross(vessel.position, orbitalVelocity));
   const eccentricitySquared =
     1 +
     (2 * specificEnergy * angularMomentum * angularMomentum) /
@@ -489,10 +531,17 @@ export function isAutoAscentComplete(vessel: VesselState): boolean {
     semiMajorAxis * (1 - eccentricity) - body.radius;
 
   return (
-    altitude >= getTargetOrbitAltitude(body) &&
-    periapsisAltitude >= getTargetOrbitAltitude(body) &&
+    altitude >= targetOrbitAltitude &&
+    periapsisAltitude >= targetOrbitAltitude &&
     eccentricity <= 0.08
   );
+}
+
+export function isLandedAtDestination(
+  vessel: VesselState,
+  targetBodyId: string
+): boolean {
+  return vessel.landed && vessel.soiBodyId === targetBodyId;
 }
 
 export interface AscentGuidance {
@@ -513,12 +562,9 @@ export function getAutoAscentGuidance(
     : null;
   const radius = v3Len(vessel.position);
   const altitude = radius - body.radius;
-  const surfaceVelocity = v3Sub(
-    vessel.velocity,
-    v3Cross(getBodyAngularVelocity(body), vessel.position)
-  );
-  const radialSpeed = v3Dot(surfaceVelocity, up);
-  const currentTangent = v3Sub(surfaceVelocity, v3Scale(up, radialSpeed));
+  const orbitalVelocity = vessel.velocity;
+  const radialSpeed = v3Dot(orbitalVelocity, up);
+  const currentTangent = v3Sub(orbitalVelocity, v3Scale(up, radialSpeed));
   const referenceVelocity = v3Len(currentTangent) > 1
     ? currentTangent
     : targetState?.vel ?? currentTangent;
@@ -990,7 +1036,8 @@ export function getSasTargetDirection(
         body,
         radialUp,
         surfaceVelocity,
-        radialSpeed
+        radialSpeed,
+        simTime
       );
     }
     default:
@@ -1003,14 +1050,16 @@ function getLandingGuidanceDirection(
   body: CelestialBodyDef,
   up: Vec3,
   surfaceVelocity: Vec3,
-  verticalSpeed: number
+  verticalSpeed: number,
+  simTime: number
 ): Vec3 {
   const guidance = getLandingGuidanceAcceleration(
     vessel,
     body,
     up,
     surfaceVelocity,
-    verticalSpeed
+    verticalSpeed,
+    simTime
   );
   return v3Len(guidance) > 1e-4 ? v3Norm(guidance) : up;
 }
@@ -1020,7 +1069,8 @@ function getLandingGuidanceAcceleration(
   body: CelestialBodyDef,
   up: Vec3,
   surfaceVelocity: Vec3,
-  verticalSpeed: number
+  verticalSpeed: number,
+  simTime: number
 ): Vec3 {
   const gravity = body.mu / Math.max(1, v3Len(vessel.position) ** 2);
   const altitude = Math.max(0, vessel.altitudeAGL);
@@ -1037,10 +1087,24 @@ function getLandingGuidanceAcceleration(
     gravity + (targetVerticalSpeed - verticalSpeed) / responseTime
   );
   const horizontalVelocity = v3Sub(surfaceVelocity, v3Scale(up, verticalSpeed));
-  return v3Sub(
-    v3Scale(up, verticalAcceleration),
-    v3Scale(horizontalVelocity, 1 / responseTime)
+  const targetUp = rotateY(
+    EARTH_LAUNCHPAD_DIR,
+    getBodySpinAngle(body, simTime)
   );
+  const targetCosine = Math.max(-1, Math.min(1, v3Dot(up, targetUp)));
+  const targetTangent = v3Sub(targetUp, v3Scale(up, targetCosine));
+  const targetDistance = Math.acos(targetCosine) * body.radius;
+  const targetHorizontalVelocity = v3Len(targetTangent) > 1e-4
+    ? v3Scale(
+        v3Norm(targetTangent),
+        Math.min(120, targetDistance / responseTime)
+      )
+    : { x: 0, y: 0, z: 0 };
+  const horizontalAcceleration = v3Scale(
+    v3Sub(targetHorizontalVelocity, horizontalVelocity),
+    1 / responseTime
+  );
+  return v3Add(v3Scale(up, verticalAcceleration), horizontalAcceleration);
 }
 
 export function isLandingApproach(vessel: VesselState, body: CelestialBodyDef): boolean {
@@ -1102,10 +1166,6 @@ export function stepVesselPhysics(
       const target = vessel.gearDeployed ? 1 : 0;
       p.legDeployed = vessel.gearDeployed;
       p.legProgress += (target - p.legProgress) * Math.min(1, dt * 3.5);
-    } else if (def.meshVariant === 'solar_panel') {
-      const target = vessel.solarDeployed ? 1 : 0;
-      p.solarDeployed = vessel.solarDeployed;
-      p.solarProgress += (target - p.solarProgress) * Math.min(1, dt * 2.5);
     } else if (def.meshVariant === 'parachute') {
       if (p.chuteState === 'semi' && vessel.altitudeAGL < 1800 && vessel.surfaceSpeed < 240) {
         p.chuteState = 'full';
@@ -1117,19 +1177,7 @@ export function stepVesselPhysics(
     }
   }
 
-  // Solar power generation & electrical balance
-  let solarGen = 0;
-  for (const p of vessel.parts) {
-    if (p.destroyed || p.decoupled) continue;
-    const def = PARTS_MAP[p.partId];
-    if (def?.solarPower && p.solarProgress > 0.7) {
-      solarGen += def.solarPower * p.solarProgress;
-    }
-  }
-  vessel.electricCharge = Math.min(
-    vessel.maxElectricCharge,
-    Math.max(0, vessel.electricCharge + (solarGen - 0.15) * dt)
-  );
+  updateSolarSystems(vessel, dt, simTime);
 
   // Calculate radial distance, altitude, atmosphere density
   const rMag = v3Len(vessel.position);
@@ -1206,7 +1254,8 @@ export function stepVesselPhysics(
         body,
         upDir,
         vSurf,
-        vertSpeed
+        vertSpeed,
+        simTime
       );
       const requiredAcceleration = v3Len(desiredAcceleration);
       const availableAcceleration =
@@ -1755,6 +1804,7 @@ export function stepVesselOnRails(
   if (vessel.crashed) return;
   const body = BODY_MAP[vessel.soiBodyId];
   if (!body) return;
+  updateSolarSystems(vessel, dt, simTime);
 
   if (vessel.landed) {
     const spin = getBodySpinAngle(body, simTime);

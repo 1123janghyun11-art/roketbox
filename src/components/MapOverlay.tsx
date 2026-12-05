@@ -166,18 +166,41 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
           {(['earth', 'moon', 'mars'] as const).map((id) => {
             const body = BODY_MAP[id];
             const state = getBodyHeliocentricState(id, simTime);
+            const isTarget = targetBodyId === id;
             const x = 210 + (state.pos.x / BODY_MAP.mars.semiMajorAxis) * 96;
             const y = 76 + (state.pos.z / BODY_MAP.mars.semiMajorAxis) * 73;
             const isMoon = id === 'moon';
-            const displayX = isMoon ? x + 7 : x;
-            const displayY = isMoon ? y - 5 : y;
+            const displayX = isMoon ? x + 14 : x;
+            const displayY = isMoon ? y - 11 : y;
             return (
               <g key={id}>
+                {isTarget && (
+                  <>
+                    <circle
+                      cx={displayX}
+                      cy={displayY}
+                      r={isMoon ? 8 : 9}
+                      fill="#34d399"
+                      fillOpacity=".15"
+                      stroke="#34d399"
+                      strokeWidth="1.5"
+                    />
+                    <text
+                      x={displayX + 10}
+                      y={displayY + 13}
+                      fill="#6ee7b7"
+                      fontSize="7"
+                      fontWeight="700"
+                    >
+                      {lang === 'ko' ? '목적지' : 'TARGET'}
+                    </text>
+                  </>
+                )}
                 <circle
                   cx={displayX}
                   cy={displayY}
-                  r={isMoon ? 2.5 : 4}
-                  fill={id === 'earth' ? '#38bdf8' : isMoon ? '#cbd5e1' : '#fb923c'}
+                  r={isMoon ? (isTarget ? 4 : 2.5) : (isTarget ? 5 : 4)}
+                  fill={isTarget ? '#34d399' : id === 'earth' ? '#38bdf8' : isMoon ? '#cbd5e1' : '#fb923c'}
                 />
                 <text x={displayX + 6} y={displayY - 5} fill="#cbd5e1" fontSize="8">
                   {lang === 'ko' ? body.nameKo : body.name}
@@ -191,10 +214,10 @@ export const MapOverlay: React.FC<MapOverlayProps> = ({
             const target = targetBodyId ? BODY_MAP[targetBodyId] : null;
             const targetState = target ? getBodyHeliocentricState(target.id, simTime) : null;
             const targetX = targetState
-              ? 210 + (targetState.pos.x / BODY_MAP.mars.semiMajorAxis) * 96 + (target?.id === 'moon' ? 7 : 0)
+              ? 210 + (targetState.pos.x / BODY_MAP.mars.semiMajorAxis) * 96 + (target?.id === 'moon' ? 14 : 0)
               : x;
             const targetY = targetState
-              ? 76 + (targetState.pos.z / BODY_MAP.mars.semiMajorAxis) * 73 + (target?.id === 'moon' ? -5 : 0)
+              ? 76 + (targetState.pos.z / BODY_MAP.mars.semiMajorAxis) * 73 + (target?.id === 'moon' ? -11 : 0)
               : y;
             return (
               <g>

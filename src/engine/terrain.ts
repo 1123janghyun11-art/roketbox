@@ -165,9 +165,7 @@ function sampleCraters(bodyId: string, nx: number, ny: number, nz: number): numb
   return delta;
 }
 
-/**
- * Launchpad direction in body-local space on Earth: the north pole, avoiding lateral surface drift at liftoff.
- */
+/** Shared launch and touchdown site in body-local coordinates for every celestial body. */
 export const EARTH_LAUNCHPAD_DIR: Vec3 = { x: 0, y: 1, z: 0 };
 export const LAUNCHPAD_ELEVATION = 14; // meters above sea level
 
@@ -176,6 +174,23 @@ export const LAUNCHPAD_ELEVATION = 14; // meters above sea level
  * at unit normal (nx, ny, nz) in body-local space.
  */
 export function sampleTerrainHeight(
+  body: CelestialBodyDef,
+  nx: number,
+  ny: number,
+  nz: number
+): number {
+  const rawHeight = sampleProceduralTerrainHeight(body, nx, ny, nz);
+  const distanceFromPad = Math.hypot(
+    nx - EARTH_LAUNCHPAD_DIR.x,
+    ny - EARTH_LAUNCHPAD_DIR.y,
+    nz - EARTH_LAUNCHPAD_DIR.z
+  );
+  if (distanceFromPad >= 0.055) return rawHeight;
+  const blend = smooth(Math.max(0, 1 - distanceFromPad / 0.055));
+  return lerp(rawHeight, LAUNCHPAD_ELEVATION, blend);
+}
+
+function sampleProceduralTerrainHeight(
   body: CelestialBodyDef,
   nx: number,
   ny: number,
@@ -196,18 +211,6 @@ export function sampleTerrainHeight(
     let h = (cont - 0.04) * body.terrainAmplitude;
     if (h > 0) {
       h += mtn * (h * 0.75);
-    }
-
-    // Flatten a small polar landing zone for a stable, straight-up launch.
-    const distFromPad = Math.hypot(
-      nx - EARTH_LAUNCHPAD_DIR.x,
-      ny - EARTH_LAUNCHPAD_DIR.y,
-      nz - EARTH_LAUNCHPAD_DIR.z
-    );
-    const padAngle = distFromPad;
-    if (padAngle < 0.055) {
-      const blend = smooth(Math.max(0, 1 - padAngle / 0.055));
-      h = lerp(h, LAUNCHPAD_ELEVATION, blend);
     }
 
     // Clamp ocean surface to 0 for collision/mesh sea level

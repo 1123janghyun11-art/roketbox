@@ -15,6 +15,7 @@ import {
   getDestinationGuidance,
   hasEnginePropellant,
   isAutoAscentComplete,
+  isLandedAtDestination,
   isLandingApproach,
   shouldAutoStageSpentBoosters,
   spawnVesselFromBlueprint,
@@ -110,12 +111,14 @@ export function App() {
   const targetBodyIdRef = useRef<string | null>('moon');
   const milestonesReachedRef = useRef<Set<string>>(new Set());
   const keysRef = useRef<Set<string>>(new Set());
+  const mobileInputRef = useRef<ControlInput>({ pitch: 0, yaw: 0, roll: 0 });
   const modeRef = useRef<GameMode>('vab');
 
   const [timeWarp, setTimeWarp] = useState(1);
   const [canRewind, setCanRewind] = useState(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('free');
   const [mapFocusBodyId, setMapFocusBodyId] = useState('earth');
+  const [launchBodyId, setLaunchBodyId] = useState('earth');
   const [targetBodyId, setTargetBodyId] = useState<string | null>('moon');
   const [milestones, setMilestones] = useState<MilestoneEvent[]>([]);
   const [hudSnapshot, setHudSnapshot] = useState<{
@@ -208,7 +211,8 @@ export function App() {
       onVabPlacePart: handleVabPlacePart,
       onFirstRender: () => setSceneReady(true),
       onRequestMap: () => {
-        const focusBodyId = activeVesselRef.current?.soiBodyId ?? 'earth';
+        const focusBodyId =
+          targetBodyIdRef.current ?? activeVesselRef.current?.soiBodyId ?? 'earth';
         setMapFocusBodyId(focusBodyId);
         ctrl.setMapFocus(focusBodyId);
         setMode('map');
@@ -337,9 +341,18 @@ export function App() {
         const warp = timeWarpRef.current;
         const keys = keysRef.current;
         const input: ControlInput = {
-          pitch: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
-          yaw: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-          roll: (keys.has('KeyE') ? 1 : 0) - (keys.has('KeyQ') ? 1 : 0),
+          pitch:
+            (keys.has('KeyW') ? 1 : 0) -
+            (keys.has('KeyS') ? 1 : 0) +
+            mobileInputRef.current.pitch,
+          yaw:
+            (keys.has('KeyD') ? 1 : 0) -
+            (keys.has('KeyA') ? 1 : 0) +
+            mobileInputRef.current.yaw,
+          roll:
+            (keys.has('KeyE') ? 1 : 0) -
+            (keys.has('KeyQ') ? 1 : 0) +
+            mobileInputRef.current.roll,
         };
 
         // Throttle keys Shift / Ctrl
@@ -501,7 +514,7 @@ export function App() {
       },
     ]);
 
-    const vessel = spawnVesselFromBlueprint(blueprint, 0);
+    const vessel = spawnVesselFromBlueprint(blueprint, 0, launchBodyId);
     activeVesselRef.current = vessel;
     allVesselsRef.current = [vessel];
     rewindHistoryRef.current.push({
@@ -511,20 +524,22 @@ export function App() {
       milestoneIds: [],
     });
     lastRewindSnapshotTimeRef.current = 0;
-    setMapFocusBodyId('earth');
-    sceneRef.current?.setMapFocus('earth');
+    setMapFocusBodyId(launchBodyId);
+    sceneRef.current?.setMapFocus(launchBodyId);
     setMode('flight');
-  }, [blueprint]);
+  }, [blueprint, launchBodyId]);
 
   const handleToggleMap = useCallback(() => {
     if (modeRef.current === 'map') {
       setMode('flight');
       return;
     }
-    setMapFocusBodyId('sun');
-    sceneRef.current?.setMapFocus('sun');
+    const focusBodyId =
+      targetBodyIdRef.current ?? activeVesselRef.current?.soiBodyId ?? launchBodyId;
+    setMapFocusBodyId(focusBodyId);
+    sceneRef.current?.setMapFocus(focusBodyId);
     setMode('map');
-  }, []);
+  }, [launchBodyId]);
 
   const handleStage = useCallback(() => {
     const vessel = activeVesselRef.current;
@@ -627,7 +642,15 @@ export function App() {
           }
         }
       } else if (e.code === 'KeyM') {
-        setMode((m) => (m === 'map' ? 'flight' : 'map'));
+        if (modeRef.current === 'map') {
+          setMode('flight');
+        } else {
+          const focusBodyId =
+            targetBodyIdRef.current ?? vessel.soiBodyId ?? 'earth';
+          setMapFocusBodyId(focusBodyId);
+          sceneRef.current?.setMapFocus(focusBodyId);
+          setMode('map');
+        }
       } else if (e.code === 'KeyC') {
         setCameraPreset((prev) => {
           const order: CameraPreset[] = ['free', 'chase', 'tower'];
@@ -748,6 +771,26 @@ export function App() {
     if (!vessel) return;
     targetBodyIdRef.current = destinationId;
     setTargetBodyId(destinationId);
+    if (isLandedAtDestination(vessel, destinationId)) {
+      vessel.autoLanding = false;
+      vessel.autoAscentComplete = false;
+      vessel.throttle = 0;
+      vessel.sasMode = 'HOLD';
+      const body = BODY_MAP[destinationId];
+      setMilestones((previous) => [
+        ...previous.slice(-6),
+        {
+          id: `already_at_destination_${destinationId}_${Math.floor(simTimeRef.current)}`,
+          title: `Already at ${body.name} landing site`,
+          titleKo: `이미 ${body.nameKo} 착륙장에 있습니다`,
+          detail: 'The vessel is already safely at its selected destination.',
+          detailKo: '로켓이 선택한 목적지 착륙장에 이미 안전하게 도착해 있습니다.',
+          timestamp: simTimeRef.current,
+          type: 'info',
+        },
+      ]);
+      return;
+    }
     vessel.autoLanding = true;
     vessel.autoAscentComplete = false;
     delete vessel.destinationArrivalTime;
@@ -806,6 +849,7 @@ export function App() {
           onRefreshCommunity={refreshCommunityBlueprints}
           stats={stats}
           selectedCatalogPartId={selectedCatalogPartId}
+          launchBodyId={launchBodyId}
           targetBodyId={targetBodyId}
           selectedInstanceId={selectedInstanceId}
           symmetry={symmetry}
@@ -820,6 +864,7 @@ export function App() {
             spaceAudio.unlock();
             setSelectedCatalogPartId(id);
           }}
+          onSelectLaunchBody={setLaunchBodyId}
           onSelectTarget={(id) => {
             targetBodyIdRef.current = id;
             setTargetBodyId(id);
@@ -886,6 +931,9 @@ export function App() {
             isMapMode={mode === 'map'}
             onSetThrottle={(v) => {
               if (activeVesselRef.current) activeVesselRef.current.throttle = v;
+            }}
+            onMobileControlChange={(input) => {
+              mobileInputRef.current = input;
             }}
             onStage={handleStage}
             onStartAutoLanding={handleStartAutoLanding}

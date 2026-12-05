@@ -876,6 +876,23 @@ export interface LaunchComplexHandles {
   padLights: THREE.PointLight[];
 }
 
+export function cloneLaunchComplex(handles: LaunchComplexHandles): LaunchComplexHandles {
+  const group = handles.group.clone(true);
+  const umbilicalArm = group.getObjectByName('launch-umbilical-arm');
+  const crewWalkway = group.getObjectByName('launch-crew-walkway');
+  const strobeLight = group.getObjectByName('launch-strobe') as THREE.Mesh | undefined;
+  if (!umbilicalArm || !crewWalkway || !strobeLight) {
+    throw new Error('Launch complex template is missing animation objects.');
+  }
+  const padLights: THREE.PointLight[] = [];
+  group.traverse((object) => {
+    if (object instanceof THREE.PointLight && object.name === 'launch-pad-light') {
+      padLights.push(object);
+    }
+  });
+  return { group, umbilicalArm, crewWalkway, strobeLight, padLights };
+}
+
 /**
  * Builds the ultra-detailed 3D Spaceport Launch Complex (flame trench, umbilical tower, lightning masts, LOX spheres).
  * Local origin (0,0,0) corresponds to exact rocket basepad surface (+Y up).
@@ -1023,11 +1040,13 @@ export function createLaunchComplex(): LaunchComplexHandles {
     new THREE.SphereGeometry(0.32, 12, 12),
     new THREE.MeshBasicMaterial({ color: 0xff2222 })
   );
+  strobeLight.name = 'launch-strobe';
   strobeLight.position.set(0, towerH + 6.1, 0);
   tower.add(strobeLight);
 
   // Retractable Umbilical Arm & Crew Access Arm
   const umbilicalPivot = new THREE.Group();
+  umbilicalPivot.name = 'launch-umbilical-arm';
   umbilicalPivot.position.set(halfW, 13.5, 0);
   const armMesh = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.5, 0.7), whiteTankMat);
   armMesh.position.x = 2.8;
@@ -1035,6 +1054,7 @@ export function createLaunchComplex(): LaunchComplexHandles {
   tower.add(umbilicalPivot);
 
   const crewPivot = new THREE.Group();
+  crewPivot.name = 'launch-crew-walkway';
   crewPivot.position.set(halfW, 24.5, 0);
   const crewArm = new THREE.Mesh(new THREE.BoxGeometry(6.0, 1.4, 1.3), whiteTankMat);
   crewArm.position.x = 3.0;
@@ -1119,6 +1139,7 @@ export function createLaunchComplex(): LaunchComplexHandles {
     [-14, -14],
   ]) {
     const pl = new THREE.PointLight(0xfff4d6, 3.0, 90, 0.8);
+    pl.name = 'launch-pad-light';
     pl.position.set(lx, 12, lz);
     group.add(pl);
     padLights.push(pl);
@@ -1412,13 +1433,19 @@ export function createStarfield(starCount = 4500): THREE.Points {
  * Computes exact body-local transform for the Earth Launch Complex at EARTH_LAUNCHPAD_DIR.
  */
 export function alignLaunchComplexToEarth(complex: THREE.Group) {
-  const earth = BODY_MAP['earth'];
+  alignLaunchComplexToBody(complex, BODY_MAP.earth);
+}
+
+export function alignLaunchComplexToBody(
+  complex: THREE.Group,
+  body: CelestialBodyDef
+) {
   const normal = new THREE.Vector3(
     EARTH_LAUNCHPAD_DIR.x,
     EARTH_LAUNCHPAD_DIR.y,
     EARTH_LAUNCHPAD_DIR.z
   ).normalize();
-  const pos = normal.clone().multiplyScalar(earth.radius + LAUNCHPAD_ELEVATION);
+  const pos = normal.clone().multiplyScalar(body.radius + LAUNCHPAD_ELEVATION);
   complex.position.copy(pos);
   // Align local +Y to Earth radial normal
   complex.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);

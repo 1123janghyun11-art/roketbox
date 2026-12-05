@@ -42,6 +42,7 @@ interface VabUIProps {
   saveError: string | null;
   stats: RocketEngineeringStats;
   selectedCatalogPartId: string | null;
+  launchBodyId: string;
   targetBodyId: string | null;
   selectedInstanceId: string | null;
   symmetry: number;
@@ -51,6 +52,7 @@ interface VabUIProps {
   canRedo: boolean;
   muted: boolean;
   onSelectCatalogPart: (id: string | null) => void;
+  onSelectLaunchBody: (id: string) => void;
   onSelectTarget: (id: string) => void;
   onRenameRocket: (name: string) => void;
   onChangeSymmetry: (s: number) => void;
@@ -287,6 +289,7 @@ export const VabUI: React.FC<VabUIProps> = ({
   saveError,
   stats,
   selectedCatalogPartId,
+  launchBodyId,
   targetBodyId,
   selectedInstanceId,
   symmetry,
@@ -296,6 +299,7 @@ export const VabUI: React.FC<VabUIProps> = ({
   canRedo,
   muted,
   onSelectCatalogPart,
+  onSelectLaunchBody,
   onSelectTarget,
   onRenameRocket,
   onChangeSymmetry,
@@ -573,6 +577,19 @@ export const VabUI: React.FC<VabUIProps> = ({
               <span>{lang === 'ko' ? '임무 설정' : 'Mission setup'}</span>
               <span>{lang === 'ko' ? '언제든 발사 가능' : 'ALWAYS LAUNCHABLE'}</span>
             </div>
+            <label className="builder-mission-target">
+              <span>{lang === 'ko' ? '발사·착륙 기지' : 'Launch & landing site'}</span>
+              <select
+                value={launchBodyId}
+                onChange={(event) => onSelectLaunchBody(event.target.value)}
+              >
+                {SOLAR_SYSTEM.filter((body) => body.id !== 'sun').map((body) => (
+                  <option key={body.id} value={body.id}>
+                    {lang === 'ko' ? body.nameKo : body.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="builder-mission-target">
               <span>{lang === 'ko' ? '목적지 천체' : 'Destination'}</span>
               <select

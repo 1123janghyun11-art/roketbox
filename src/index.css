@@ -81,6 +81,10 @@ input[type="range"] {
   animation: pulse-border 1s ease-in-out infinite;
 }
 
+.mobile-flight-controls {
+  display: none;
+}
+
 /* roket box outdoor builder */
 .builder-shell {
   position: fixed;
@@ -1267,4 +1271,312 @@ input[type="range"] {
   .builder-inspector { display: none; }
   .builder-empty-prompt { bottom: 70px; left: 46%; width: min(260px, 92%); }
   .builder-scene-hints { gap: 6px; padding: 7px 9px; font-size: 8px; }
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  .flight-hud-root {
+    padding: max(7px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+  }
+
+  .flight-top-row {
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .flight-top-row > :first-child {
+    gap: 7px;
+    padding: 7px 9px;
+  }
+
+  .flight-top-row > :first-child > :first-child > :first-child {
+    font-size: 8px;
+  }
+
+  .flight-top-row > :first-child .mono {
+    font-size: 11px;
+  }
+
+  .flight-warp-control {
+    display: none;
+  }
+
+  .flight-actions-toolbar {
+    max-width: calc(100vw - 150px);
+    overflow-x: auto;
+    padding: 5px;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+
+  .flight-actions-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .flight-actions-toolbar > button {
+    min-width: 36px;
+    min-height: 36px;
+    justify-content: center;
+    padding: 7px;
+    touch-action: manipulation;
+  }
+
+  .flight-actions-toolbar > button:nth-child(3),
+  .flight-actions-toolbar > button:nth-child(4),
+  .flight-actions-toolbar > button:nth-child(7),
+  .flight-actions-toolbar > button:nth-child(8) {
+    display: none;
+  }
+
+  .flight-telemetry {
+    display: none;
+  }
+
+  .flight-bottom-row {
+    align-items: flex-end;
+    gap: 0;
+  }
+
+  .flight-navball,
+  .flight-desktop-controls {
+    display: none;
+  }
+
+  .mobile-flight-controls {
+    position: fixed;
+    inset: auto 0 max(8px, env(safe-area-inset-bottom));
+    z-index: 25;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 10px;
+    pointer-events: none;
+  }
+
+  .mobile-flight-joystick {
+    position: relative;
+    display: grid;
+    flex: 0 0 auto;
+    width: clamp(112px, 30vw, 146px);
+    aspect-ratio: 1;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid rgba(125, 211, 252, 0.48);
+    border-radius: 50%;
+    background:
+      radial-gradient(circle, rgba(30, 64, 86, 0.74), rgba(8, 15, 27, 0.9) 72%);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.42), inset 0 0 22px rgba(56, 189, 248, 0.1);
+    touch-action: none;
+    pointer-events: auto;
+    user-select: none;
+  }
+
+  .mobile-joystick-label {
+    position: absolute;
+    top: 11px;
+    color: rgba(186, 230, 253, 0.78);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    pointer-events: none;
+  }
+
+  .mobile-joystick-axis {
+    position: absolute;
+    z-index: 0;
+    background: rgba(148, 163, 184, 0.2);
+    pointer-events: none;
+  }
+
+  .mobile-joystick-axis-x {
+    width: 76%;
+    height: 1px;
+  }
+
+  .mobile-joystick-axis-y {
+    width: 1px;
+    height: 76%;
+  }
+
+  .mobile-joystick-knob {
+    position: absolute;
+    z-index: 1;
+    width: 43px;
+    height: 43px;
+    border: 2px solid rgba(186, 230, 253, 0.9);
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #7dd3fc, #0369a1 78%);
+    box-shadow: 0 3px 14px rgba(2, 132, 199, 0.48);
+    pointer-events: none;
+    transition: transform 45ms linear;
+  }
+
+  .mobile-flight-actions {
+    display: flex;
+    width: min(58vw, 236px);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 7px;
+    pointer-events: auto;
+  }
+
+  .mobile-flight-actions-map {
+    margin-left: auto;
+  }
+
+  .mobile-throttle-control {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 4px 8px;
+    padding: 9px 10px 8px;
+    border-radius: 15px;
+    pointer-events: auto;
+  }
+
+  .mobile-throttle-control label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    grid-column: 1 / -1;
+    color: #cbd5e1;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
+
+  .mobile-throttle-control label strong {
+    color: #fcd34d;
+    font-size: 12px;
+  }
+
+  .mobile-throttle-control input {
+    width: 100%;
+    min-height: 28px;
+    margin: 0;
+    touch-action: pan-x;
+  }
+
+  .mobile-throttle-presets {
+    display: flex;
+    grid-column: 1 / -1;
+    gap: 5px;
+  }
+
+  .mobile-throttle-presets button,
+  .mobile-quick-systems button {
+    min-height: 34px;
+    flex: 1;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.92);
+    color: #e2e8f0;
+    font-size: 9px;
+    font-weight: 800;
+    touch-action: manipulation;
+  }
+
+  .mobile-throttle-presets button:last-child {
+    border-color: rgba(251, 191, 36, 0.48);
+    color: #fde68a;
+  }
+
+  .mobile-stage-button {
+    display: grid;
+    min-height: 58px;
+    grid-template-columns: 30px 1fr auto;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    border: 1px solid rgba(253, 186, 116, 0.7);
+    border-radius: 15px;
+    background: linear-gradient(145deg, #fbbf24, #ea580c);
+    box-shadow: 0 5px 18px rgba(234, 88, 12, 0.28);
+    color: #1c1917;
+    font-size: 12px;
+    font-weight: 950;
+    letter-spacing: 0.06em;
+    touch-action: manipulation;
+  }
+
+  .mobile-stage-button svg {
+    width: 25px;
+    height: 25px;
+    transform: rotate(90deg);
+  }
+
+  .mobile-stage-button small {
+    font-size: 9px;
+  }
+
+  .mobile-stage-button:disabled {
+    border-color: #475569;
+    background: #1e293b;
+    color: #64748b;
+    box-shadow: none;
+  }
+
+  .mobile-quick-systems {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .mobile-quick-systems button {
+    min-width: 0;
+    padding: 0 3px;
+    font-size: 8px;
+  }
+
+  .mobile-roll-controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    min-height: 36px;
+    color: #cbd5e1;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+  }
+
+  .mobile-roll-controls button {
+    display: grid;
+    width: 42px;
+    height: 34px;
+    place-items: center;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    border-radius: 9px;
+    background: rgba(15, 23, 42, 0.94);
+    color: #bae6fd;
+    font-size: 18px;
+    touch-action: none;
+  }
+
+  .mobile-flight-controls button:active {
+    filter: brightness(1.2);
+    transform: scale(0.97);
+  }
+}
+
+@media (max-width: 420px) and (pointer: coarse) {
+  .flight-top-row > :first-child > :first-child > :first-child {
+    display: none;
+  }
+
+  .flight-actions-toolbar {
+    max-width: calc(100vw - 128px);
+  }
+
+  .mobile-flight-controls {
+    gap: 6px;
+    padding-inline: 7px;
+  }
+
+  .mobile-flight-joystick {
+    width: clamp(104px, 29vw, 120px);
+  }
+
+  .mobile-flight-actions {
+    width: min(59vw, 220px);
+  }
 }

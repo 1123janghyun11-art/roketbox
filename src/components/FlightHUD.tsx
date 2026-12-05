@@ -47,6 +47,7 @@ interface FlightHUDProps {
   muted: boolean;
   isMapMode: boolean;
   onSetThrottle: (v: number) => void;
+  onMobileControlChange: (input: { pitch: number; yaw: number; roll: number }) => void;
   onStage: () => void;
   onStartAutoLanding: (targetId: string) => void;
   onStopAutoLanding: () => void;
@@ -84,6 +85,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   muted,
   isMapMode,
   onSetThrottle,
+  onMobileControlChange,
   onStage,
   onStartAutoLanding,
   onStopAutoLanding,
@@ -104,6 +106,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
 }) => {
   const [showDestinationPicker, setShowDestinationPicker] = React.useState(false);
   const [pendingTargetId, setPendingTargetId] = React.useState<string | null>(null);
+  const mobileInputRef = React.useRef({ pitch: 0, yaw: 0, roll: 0 });
+  const [joystickPosition, setJoystickPosition] = React.useState({ x: 0, y: 0 });
   const t = TEXT[lang];
   const body = BODY_MAP[vessel.soiBodyId];
   const targetIsCurrentBody = targetBodyId === vessel.soiBodyId;
@@ -159,11 +163,45 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
       ? (vessel.electricCharge / vessel.maxElectricCharge) * 100
       : 0;
   const landableBodies = VISIBLE_SOLAR_SYSTEM;
+  const updateMobileInput = (patch: Partial<typeof mobileInputRef.current>) => {
+    mobileInputRef.current = { ...mobileInputRef.current, ...patch };
+    onMobileControlChange(mobileInputRef.current);
+  };
+  const handleToggleAutoLanding = () => {
+    if (autoLanding) {
+      onStopAutoLanding();
+      return;
+    }
+    setPendingTargetId(null);
+    setShowDestinationPicker(true);
+  };
+  const moveJoystick = (event: React.PointerEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const radius = Math.max(1, Math.min(bounds.width, bounds.height) * 0.38);
+    const dx = (event.clientX - (bounds.left + bounds.width / 2)) / radius;
+    const dy = (event.clientY - (bounds.top + bounds.height / 2)) / radius;
+    const magnitude = Math.hypot(dx, dy);
+    const scale = magnitude > 1 ? 1 / magnitude : 1;
+    const x = dx * scale;
+    const y = dy * scale;
+    setJoystickPosition({ x, y });
+    updateMobileInput({
+      yaw: Math.abs(x) < 0.08 ? 0 : x,
+      pitch: Math.abs(y) < 0.08 ? 0 : -y,
+    });
+  };
+  const releaseJoystick = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    setJoystickPosition({ x: 0, y: 0 });
+    updateMobileInput({ pitch: 0, yaw: 0 });
+  };
 
   return (
-    <div className="pointer-events-none fixed inset-0 flex flex-col justify-between z-10 p-3">
+    <div className="flight-hud-root pointer-events-none fixed inset-0 flex flex-col justify-between z-10 p-3">
       {/* TOP BAR */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flight-top-row flex items-start justify-between gap-2">
         {/* Left: Mission Clock & Body Badge */}
         <div className="pointer-events-auto hud-panel rounded-xl px-3 py-2 flex items-center gap-3">
           <div>
@@ -190,7 +228,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
 
         {/* Center: Time Warp Control */}
-        <div className="pointer-events-auto hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+        <div className="flight-warp-control pointer-events-auto hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
           <span className="text-[10px] text-slate-400 font-semibold mr-1 hidden md:inline">
             {t.timeWarp}
           </span>
@@ -217,7 +255,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
 
         {/* Right: Mode & Actions */}
-        <div className="pointer-events-auto hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
+        <div className="flight-actions-toolbar pointer-events-auto hud-panel rounded-xl px-2.5 py-1.5 flex items-center gap-1.5">
           <button
             onClick={onCycleCamera}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-medium text-slate-200 border border-slate-700"
@@ -314,7 +352,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
       {/* MIDDLE ROW: TELEMETRY POD (LEFT) */}
       <div className="flex-1 flex items-center justify-between pointer-events-none">
         {!isMapMode && (
-          <div className="pointer-events-auto hud-panel rounded-2xl p-3 w-64 space-y-2.5">
+          <div className="flight-telemetry pointer-events-auto hud-panel rounded-2xl p-3 w-64 space-y-2.5">
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <div className="text-[10px] text-slate-400">{t.altAsl}</div>
@@ -445,8 +483,8 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
       </div>
 
       {/* BOTTOM BAR: NAVBALL (LEFT) & THROTTLE / STAGING / SYSTEMS (RIGHT) */}
-      <div className="flex items-end justify-between gap-3">
-        <div className="pointer-events-auto">
+      <div className="flight-bottom-row flex items-end justify-between gap-3">
+        <div className="flight-navball pointer-events-auto">
           <Navball
             vessel={vessel}
             simTime={simTime}
@@ -456,7 +494,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
         </div>
 
         {/* Bottom-Right Flight Controls */}
-        <div className="pointer-events-auto hud-panel rounded-2xl p-3 flex items-stretch gap-3">
+        <div className="flight-desktop-controls pointer-events-auto hud-panel rounded-2xl p-3 flex items-stretch gap-3">
           {/* Throttle Column */}
           <div className="flex flex-col items-center justify-between bg-slate-900/80 rounded-xl p-2 border border-slate-800 w-16">
             <span className="text-[10px] font-bold text-slate-400">THR</span>
@@ -585,14 +623,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
             </div>
             <div className="space-y-1">
               <button
-                onClick={() => {
-                  if (autoLanding) {
-                    onStopAutoLanding();
-                    return;
-                  }
-                  setPendingTargetId(null);
-                  setShowDestinationPicker(true);
-                }}
+                onClick={handleToggleAutoLanding}
                 className={`w-full px-2 py-1.5 rounded-lg text-[10px] font-bold border transition ${
                   autoLanding
                     ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200'
@@ -640,6 +671,118 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               </span>
             )}
           </button>
+        </div>
+      </div>
+
+      <div className="mobile-flight-controls" aria-label={lang === 'ko' ? '모바일 비행 조작' : 'Mobile flight controls'}>
+        {!isMapMode && (
+          <div
+            className="mobile-flight-joystick"
+            role="application"
+            aria-label={lang === 'ko' ? '터치하여 기수 방향 조종' : 'Touch and drag to steer'}
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              moveJoystick(event);
+            }}
+            onPointerMove={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+                moveJoystick(event);
+              }
+            }}
+            onPointerUp={releaseJoystick}
+            onPointerCancel={releaseJoystick}
+            onLostPointerCapture={() => {
+              setJoystickPosition({ x: 0, y: 0 });
+              updateMobileInput({ pitch: 0, yaw: 0 });
+            }}
+          >
+            <span className="mobile-joystick-label">{lang === 'ko' ? '방향' : 'STEER'}</span>
+            <span
+              className="mobile-joystick-knob"
+              style={{
+                transform: `translate(${joystickPosition.x * 32}px, ${joystickPosition.y * 32}px)`,
+              }}
+            />
+            <span className="mobile-joystick-axis mobile-joystick-axis-x" />
+            <span className="mobile-joystick-axis mobile-joystick-axis-y" />
+          </div>
+        )}
+
+        <div className={`mobile-flight-actions ${isMapMode ? 'mobile-flight-actions-map' : ''}`}>
+          <div className="mobile-throttle-control hud-panel">
+            <label htmlFor="mobile-throttle">
+              <span>THROTTLE</span>
+              <strong className="mono">{Math.round(vessel.throttle * 100)}%</strong>
+            </label>
+            <input
+              id="mobile-throttle"
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round(vessel.throttle * 100)}
+              onChange={(event) => onSetThrottle(Number(event.target.value) / 100)}
+              aria-label={lang === 'ko' ? '엔진 출력' : 'Engine throttle'}
+            />
+            <div className="mobile-throttle-presets">
+              <button onClick={() => onSetThrottle(0)}>{lang === 'ko' ? '정지' : 'CUT'}</button>
+              <button onClick={() => onSetThrottle(0.5)}>50%</button>
+              <button onClick={() => onSetThrottle(1)}>100%</button>
+            </div>
+          </div>
+
+          {!isMapMode && (
+            <div className="mobile-roll-controls">
+              <button
+                aria-label={lang === 'ko' ? '왼쪽으로 롤' : 'Roll left'}
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  updateMobileInput({ roll: -1 });
+                }}
+                onPointerUp={() => updateMobileInput({ roll: 0 })}
+                onPointerCancel={() => updateMobileInput({ roll: 0 })}
+                onLostPointerCapture={() => updateMobileInput({ roll: 0 })}
+              >↶</button>
+              <span>{lang === 'ko' ? '롤' : 'ROLL'}</span>
+              <button
+                aria-label={lang === 'ko' ? '오른쪽으로 롤' : 'Roll right'}
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  updateMobileInput({ roll: 1 });
+                }}
+                onPointerUp={() => updateMobileInput({ roll: 0 })}
+                onPointerCancel={() => updateMobileInput({ roll: 0 })}
+                onLostPointerCapture={() => updateMobileInput({ roll: 0 })}
+              >↷</button>
+            </div>
+          )}
+
+          <button
+            className="mobile-stage-button"
+            onClick={onStage}
+            disabled={vessel.currentStage > vessel.maxStage || vessel.crashed}
+          >
+            <ChevronRight aria-hidden="true" />
+            <span>{lang === 'ko' ? '단 분리' : 'STAGE'}</span>
+            <small className="mono">
+              {vessel.currentStage <= vessel.maxStage
+                ? `S${vessel.currentStage + 1}/${vessel.maxStage + 1}`
+                : 'DONE'}
+            </small>
+          </button>
+          <div className="mobile-quick-systems">
+            <button onClick={onToggleGear}>{lang === 'ko' ? '착륙 다리' : 'GEAR'}</button>
+            <button onClick={onToggleSolar}>{lang === 'ko' ? '태양광' : 'SOLAR'}</button>
+            <button onClick={onDeployChutes}>{lang === 'ko' ? '낙하산' : 'CHUTE'}</button>
+            <button onClick={onToggleRcs}>{vessel.rcsEnabled ? 'RCS ON' : 'RCS'}</button>
+            <button onClick={() => onSetSasMode('HOLD')}>SAS HOLD</button>
+            <button onClick={handleToggleAutoLanding}>
+              {autoLanding ? (lang === 'ko' ? 'AI 해제' : 'AI OFF') : (lang === 'ko' ? 'AI 목적지' : 'AI TARGET')}
+            </button>
+            <button onClick={() => onSetTimeWarp(1)}>{lang === 'ko' ? '실시간' : '1×'}</button>
+            <button onClick={() => onSetTimeWarp(Math.min(5, maxAllowedWarp))}>
+              {lang === 'ko' ? '가속' : 'FAST'}
+            </button>
+          </div>
         </div>
       </div>
 
