@@ -15,6 +15,7 @@ import {
   getAutoAscentGuidance,
   getDestinationGuidance,
   getDestinationTransferDuration,
+  getVesselBottomClearance,
   hasEnginePropellant,
   getSasTargetDirection,
   isAutoAscentComplete,
@@ -46,13 +47,30 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.crashed).toBe(false);
   });
 
+  it('provides 30 editable assembled rocket designs', () => {
+    expect(PRESET_BLUEPRINTS).toHaveLength(30);
+    expect(new Set(PRESET_BLUEPRINTS.map((blueprint) => blueprint.id)).size).toBe(30);
+    const partSignatures = PRESET_BLUEPRINTS.map((blueprint) =>
+      blueprint.parts.map((part) => part.partId).sort().join(',')
+    );
+    const duplicateLayouts = PRESET_BLUEPRINTS.filter(
+      (_, index) => partSignatures.indexOf(partSignatures[index]) !== index
+    ).map((blueprint) => blueprint.id);
+    expect(new Set(partSignatures).size, duplicateLayouts.join(', ')).toBe(30);
+    for (const blueprint of PRESET_BLUEPRINTS) {
+      expect(blueprint.parts.length).toBeGreaterThan(0);
+      expect(new Set(blueprint.parts.map((part) => part.instanceId)).size)
+        .toBe(blueprint.parts.length);
+    }
+  });
+
   it('validates all preset blueprints have launch TWR > 1.2 and high delta-V', () => {
     for (const bp of PRESET_BLUEPRINTS) {
       const stats = computeRocketStats(bp.parts);
       expect(stats.hasCommandPod).toBe(true);
       expect(stats.hasEngine).toBe(true);
       expect(stats.launchTWR).toBeGreaterThan(1.2);
-      expect(stats.totalDeltaV).toBeGreaterThan(3500);
+      expect(stats.totalDeltaV, bp.id).toBeGreaterThan(3500);
       expect(stats.totalWetMass).toBeGreaterThan(stats.totalDryMass);
     }
   });
@@ -106,11 +124,21 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0]);
     vessel.electricCharge = 0;
     vessel.solarDeployed = true;
+    const refillableTank = vessel.parts.find(
+      (part) => PARTS_MAP[part.partId]?.fuelType === 'liquid'
+    );
+    expect(refillableTank).toBeDefined();
+    if (!refillableTank) return;
+    refillableTank.fuelRemaining = 0;
 
     stepVesselOnRails(vessel, 100, 100, new Set());
 
     expect(vessel.parts.some((part) => part.solarProgress > 0.99)).toBe(true);
     expect(vessel.electricCharge).toBeGreaterThan(0);
+    expect(refillableTank.fuelRemaining).toBeGreaterThan(0);
+    expect(refillableTank.fuelRemaining).toBeLessThanOrEqual(
+      PARTS_MAP[refillableTank.partId].fuelMass
+    );
   });
 
   it('cuts off and separates the lower engine before igniting the replacement stage', () => {
@@ -361,7 +389,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(debris[0].isDebris).toBe(true);
   });
 
-  it('uses staged engine thrust to control powered landing descent', () => {
+  it('uses staged thrust to land upright at the exact launch site', () => {
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
     const earth = BODY_MAP.earth;
     triggerStage(vessel);
@@ -394,6 +422,23 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.landed).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
+    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
+    const padRadius =
+      earth.radius +
+      sampleSurfaceElevation(earth, 0, 1, 0) +
+      getVesselBottomClearance(vessel);
+    expect(Math.abs(Math.hypot(
+      vessel.position.x,
+      vessel.position.y,
+      vessel.position.z
+    ) - padRadius)).toBeLessThan(1e-3);
+    const rocketUp = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
+    const landingUp = {
+      x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+    };
+    expect(v3Dot(rocketUp, landingUp)).toBeGreaterThan(0.999999);
   });
 
   it('propagates stable orbit on rails without energy drift', () => {
@@ -802,6 +847,16 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.landed).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
+    const padRadius =
+      BODY_MAP.moon.radius +
+      sampleSurfaceElevation(BODY_MAP.moon, 0, 1, 0) +
+      getVesselBottomClearance(vessel);
+    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
+    expect(Math.abs(Math.hypot(
+      vessel.position.x,
+      vessel.position.y,
+      vessel.position.z
+    ) - padRadius)).toBeLessThan(1e-3);
     const landingAngle = Math.acos(
       Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
         vessel.position.x,
@@ -919,6 +974,16 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
     expect(vessel.soiBodyId).toBe(targetBodyId);
+    const padRadius =
+      BODY_MAP.moon.radius +
+      sampleSurfaceElevation(BODY_MAP.moon, 0, 1, 0) +
+      getVesselBottomClearance(vessel);
+    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
+    expect(Math.abs(Math.hypot(
+      vessel.position.x,
+      vessel.position.y,
+      vessel.position.z
+    ) - padRadius)).toBeLessThan(1e-3);
     const landingAngle = Math.acos(
       Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
         vessel.position.x,

@@ -980,6 +980,7 @@ export class SceneController {
                     ? -0.24
                     : -def.height * 0.68;
               pivot.add(plume.mesh);
+              pivot.add(plume.coreMesh);
               plumes.push(plume);
             }
           }

@@ -33,6 +33,8 @@ import {
   sampleSurfaceElevation,
 } from './terrain';
 
+const SOLAR_FUEL_PER_ENERGY = 0.00005;
+
 export interface ControlInput {
   pitch: number; // -1..1 (W/S)
   yaw: number;   // -1..1 (A/D)
@@ -102,6 +104,27 @@ function updateSolarSystems(vessel: VesselState, dt: number, simTime: number) {
     return total + (PARTS_MAP[part.partId]?.solarPower ?? 0) * part.solarProgress;
   }, 0) * sunlight;
 
+  let solarFuel = solarGeneration * SOLAR_FUEL_PER_ENERGY * dt;
+  let rechargedFuel = false;
+  for (const part of vessel.parts) {
+    if (solarFuel <= 0 || part.destroyed || part.decoupled) continue;
+    const definition = PARTS_MAP[part.partId];
+    if (
+      !definition ||
+      (definition.fuelType !== 'liquid' && definition.fuelType !== 'xenon') ||
+      definition.fuelMass <= part.fuelRemaining
+    ) continue;
+
+    const restored = Math.min(
+      solarFuel,
+      definition.fuelMass - part.fuelRemaining
+    );
+    part.fuelRemaining += restored;
+    solarFuel -= restored;
+    rechargedFuel = true;
+  }
+
+  if (rechargedFuel) refreshVesselMass(vessel);
   vessel.electricCharge = Math.max(
     0,
     Math.min(
@@ -1703,8 +1726,20 @@ export function stepVesselPhysics(
     } else {
       // Safe touchdown or splashdown!
       vessel.landed = true;
-      vessel.splashed = body.hasOcean && elevNew <= 0.1;
       const aiTouchdown = vessel.autoLanding && targetBodyId === body.id;
+      const touchdownDirection = aiTouchdown
+        ? rotateY(EARTH_LAUNCHPAD_DIR, spinNew)
+        : upNew;
+      const touchdownLocalDirection = aiTouchdown
+        ? EARTH_LAUNCHPAD_DIR
+        : dirLocalNew;
+      const touchdownElevation = sampleSurfaceElevation(
+        body,
+        touchdownLocalDirection.x,
+        touchdownLocalDirection.y,
+        touchdownLocalDirection.z
+      );
+      const touchdownRadius = body.radius + touchdownElevation + bottomClearance;
       if (aiTouchdown) {
         vessel.autoLanding = false;
         vessel.autoAscentComplete = false;
@@ -1714,8 +1749,12 @@ export function stepVesselPhysics(
         vessel.throttle = 0;
         vessel.sasMode = 'HOLD';
       }
-      vessel.position = v3Scale(upNew, targetSurfaceRadius);
-      vessel.velocity = vGroundNew;
+      vessel.position = v3Scale(touchdownDirection, touchdownRadius);
+      if (aiTouchdown) vessel.quaternion = quatAlignYTo(touchdownDirection);
+      vessel.velocity = aiTouchdown
+        ? v3Cross(omegaNew, vessel.position)
+        : vGroundNew;
+      vessel.splashed = body.hasOcean && touchdownElevation <= 0.1;
       vessel.angularVelocity = { x: 0, y: 0, z: 0 };
       vessel.altitudeAGL = 0;
 

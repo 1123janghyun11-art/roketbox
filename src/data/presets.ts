@@ -360,9 +360,112 @@ function buildDeepSpaceProbe(): RocketBlueprint {
   };
 }
 
-export const PRESET_BLUEPRINTS: RocketBlueprint[] = [
+const CORE_PRESETS: RocketBlueprint[] = [
   buildExplorer1(),
   buildLunarLander(),
   buildMarsHeavy(),
   buildDeepSpaceProbe(),
+];
+
+const PRESET_VARIANTS: Array<{
+  name: string;
+  nameKo: string;
+  base: number;
+  skin: PartSkin;
+  accent: PartSkin;
+}> = [
+  { name: 'Orbital Scout', nameKo: '궤도 정찰기', base: 0, skin: 'stainless', accent: 'carbon' },
+  { name: 'Relay Runner', nameKo: '통신 중계선', base: 0, skin: 'gold', accent: 'classic' },
+  { name: 'Cargo Courier', nameKo: '화물 운송선', base: 0, skin: 'cryo', accent: 'saturn' },
+  { name: 'Recovery One', nameKo: '회수선 1호', base: 0, skin: 'carbon', accent: 'gold' },
+  { name: 'Aurora Surveyor', nameKo: '오로라 탐사선', base: 0, skin: 'saturn', accent: 'stainless' },
+  { name: 'Frontier Lander', nameKo: '프런티어 착륙선', base: 1, skin: 'stainless', accent: 'gold' },
+  { name: 'Selene Pathfinder', nameKo: '셀레네 길잡이', base: 1, skin: 'carbon', accent: 'cryo' },
+  { name: 'Lunar Cargo One', nameKo: '달 화물선 1호', base: 1, skin: 'cryo', accent: 'saturn' },
+  { name: 'Pioneer Lander', nameKo: '파이오니어 착륙선', base: 1, skin: 'saturn', accent: 'classic' },
+  { name: 'Artemis Survey', nameKo: '아르테미스 측량선', base: 1, skin: 'gold', accent: 'stainless' },
+  { name: 'Red Planet Express', nameKo: '붉은 행성 특급', base: 2, skin: 'stainless', accent: 'gold' },
+  { name: 'Ares Cargo Hauler', nameKo: '아레스 화물선', base: 2, skin: 'cryo', accent: 'carbon' },
+  { name: 'Valles Explorer', nameKo: '마리너 계곡 탐사선', base: 2, skin: 'carbon', accent: 'saturn' },
+  { name: 'Olympus Climber', nameKo: '올림푸스 등반선', base: 2, skin: 'gold', accent: 'classic' },
+  { name: 'Dustland Pioneer', nameKo: '먼지 평원 개척선', base: 2, skin: 'saturn', accent: 'cryo' },
+  { name: 'Phobos Surveyor', nameKo: '포보스 탐사선', base: 2, skin: 'classic', accent: 'stainless' },
+  { name: 'Europa Clipper', nameKo: '유로파 탐사선', base: 3, skin: 'stainless', accent: 'cryo' },
+  { name: 'Ganymede Voyager', nameKo: '가니메데 보이저', base: 3, skin: 'gold', accent: 'carbon' },
+  { name: 'Callisto Pathfinder', nameKo: '칼리스토 길잡이', base: 3, skin: 'carbon', accent: 'classic' },
+  { name: 'Io Observer', nameKo: '이오 관측선', base: 3, skin: 'saturn', accent: 'gold' },
+  { name: 'Titan Deep Scout', nameKo: '타이탄 심우주 정찰선', base: 3, skin: 'cryo', accent: 'stainless' },
+  { name: 'Outer Worlds Probe', nameKo: '외행성 탐사선', base: 3, skin: 'classic', accent: 'carbon' },
+  { name: 'Skyline Orbiter', nameKo: '스카이라인 궤도선', base: 0, skin: 'cryo', accent: 'gold' },
+  { name: 'Kepler Transport', nameKo: '케플러 수송선', base: 0, skin: 'saturn', accent: 'carbon' },
+  { name: 'Luna Returner', nameKo: '루나 귀환선', base: 1, skin: 'classic', accent: 'stainless' },
+  { name: 'Mars Pathfinder XL', nameKo: '마스 패스파인더 XL', base: 2, skin: 'cryo', accent: 'gold' },
+];
+
+function createPresetVariant(
+  variant: (typeof PRESET_VARIANTS)[number],
+  index: number
+): RocketBlueprint {
+  const source = CORE_PRESETS[variant.base];
+  const layoutOrdinal = PRESET_VARIANTS.slice(0, index)
+    .filter((entry) => entry.base === variant.base)
+    .length;
+  const parts = source.parts.map((part, partIndex) => ({
+    ...part,
+    instanceId: `${part.instanceId}_variant_${index + 1}`,
+    skin: partIndex % 3 === 0 ? variant.accent : variant.skin,
+  }));
+  const root = parts.find((part) => part.parentId === null);
+  if (!root) throw new Error(`Preset ${source.id} is missing its root part.`);
+
+  const addRadialSet = (partId: string, count: number, yOffset: number) => {
+    if (count === 0) return;
+    const parentDefinition = PARTS_MAP[root.partId];
+    const partDefinition = PARTS_MAP[partId];
+    const parentRadius = parentDefinition.width * 0.5;
+    const childRadius =
+      partDefinition.radialMode === 'surface_gadget'
+        ? partDefinition.width * 0.35
+        : partDefinition.width * 0.5;
+    const symmetryGroupId = `${root.instanceId}_${partId}`;
+
+    for (let partIndex = 0; partIndex < count; partIndex++) {
+      const theta = (partIndex / count) * Math.PI * 2;
+      parts.push({
+        instanceId: `${root.instanceId}_${partId}_${index + 1}_${partIndex}`,
+        partId,
+        position: [
+          root.position[0] + Math.cos(theta) * (parentRadius + childRadius),
+          root.position[1] + yOffset,
+          root.position[2] + Math.sin(theta) * (parentRadius + childRadius),
+        ],
+        rotation: [0, -theta, 0],
+        parentId: root.instanceId,
+        attachType: 'radial',
+        symmetryGroupId,
+        stage: root.stage,
+        skin: variant.accent,
+      });
+    }
+  };
+  const solarPanelCount = 2 + 2 * (layoutOrdinal % 4);
+  addRadialSet('solar_panel', solarPanelCount, -0.25);
+  const rcsBlockCount = 2 * Math.floor(layoutOrdinal / 4);
+  addRadialSet('rcs_block', rcsBlockCount, 0.2);
+
+  return {
+    ...structuredClone(source),
+    id: `preset_variant_${index + 1}`,
+    name: variant.name,
+    nameKo: variant.nameKo,
+    description: `Editable ${source.name} configuration with a ${variant.skin} finish.`,
+    descriptionKo: `${source.nameKo ?? source.name} 설계를 바탕으로 한 편집 가능한 ${variant.skin} 마감 구성입니다.`,
+    createdAt: 5 + index,
+    parts,
+  };
+}
+
+export const PRESET_BLUEPRINTS: RocketBlueprint[] = [
+  ...CORE_PRESETS,
+  ...PRESET_VARIANTS.map(createPresetVariant),
 ];

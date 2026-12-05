@@ -7,19 +7,27 @@ const PLUME_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uVacuum;
   uniform float uThrottle;
+  uniform float uLayer;
 
   void main() {
     vUv = uv;
-    // Tapered expansion with altitude (vacuum flare)
     vec3 pos = position;
     float along = clamp(-pos.y, 0.0, 1.0);
-    float flare = mix(1.0 - along * 0.18, 1.0 + along * (1.2 + uVacuum * 1.4), along);
-    pos.xz *= flare;
+    float angle = uv.x * 6.2831853;
+    float flare = mix(
+      1.0 - along * 0.18,
+      1.0 + along * (1.2 + uVacuum * 1.4),
+      along
+    );
+    float turbulence = sin(angle * 5.0 + uTime * 8.0 - along * 17.0) *
+      sin(angle * 3.0 - uTime * 5.0 + along * 11.0);
+    float edgeFlutter = turbulence * 0.055 * uThrottle * along;
+    pos.xz *= flare * (1.0 + edgeFlutter);
 
-    // Subtle high-frequency exhaust flutter
-    float flutter = sin(uTime * 55.0 + pos.y * 12.0) * 0.03 * uThrottle * along;
-    pos.x += flutter;
-    pos.z += cos(uTime * 48.0 + pos.y * 10.0) * 0.03 * uThrottle * along;
+    float bend = sin(uTime * 9.0 + along * 7.0) * 0.055 * uThrottle * along;
+    pos.x += bend;
+    pos.z += cos(uTime * 7.0 + along * 8.0) * 0.045 * uThrottle * along;
+    pos.x += sin(uTime * 55.0 + pos.y * 12.0) * 0.012 * uThrottle * along;
 
     vec4 mvPos = modelViewMatrix * vec4(pos, 1.0);
     vViewPos = -mvPos.xyz;
@@ -38,6 +46,7 @@ const PLUME_FRAG = /* glsl */ `
   uniform vec3 uCoreColor;
   uniform vec3 uOuterColor;
   uniform float uIsIon;
+  uniform float uLayer;
 
   void main() {
     if (uThrottle <= 0.005) discard;
@@ -50,28 +59,56 @@ const PLUME_FRAG = /* glsl */ `
     // Keep a strong baseline so the exhaust remains readable from side-on views.
     float radial = mix(0.76, 1.0, pow(facing, mix(0.9, 1.8, uVacuum)));
 
-    // Mach shock diamonds (strongest at sea level, fading in vacuum)
-    float shockWave = pow(max(0.0, cos(along * 28.0 - uTime * 22.0)), 6.0);
-    float machDiamonds = shockWave * (1.0 - uVacuum * 0.85) * exp(-along * 2.2) * (1.0 - uIsIon);
+    float angle = vUv.x * 6.2831853;
+    float turbulence = sin(along * 43.0 - uTime * 36.0 + sin(angle * 4.0) * 2.0) *
+      cos(angle * 13.0 + uTime * 4.0 - along * 9.0);
+    float striation = 0.82 + 0.18 * turbulence;
+    float shockFrequency = mix(36.0, 25.0, uVacuum);
+    float shockWave = pow(
+      max(0.0, cos(along * shockFrequency - uTime * 17.0)),
+      8.0
+    );
+    float machDiamonds = shockWave * (1.0 - uVacuum * 0.82) *
+      exp(-along * 2.0) * (1.0 - uIsIon);
+    float vacuumCells = pow(
+      max(0.0, cos(along * 20.0 - uTime * 8.0)),
+      10.0
+    ) * uVacuum * (1.0 - uIsIon);
 
-    // Longitudinal turbulence
-    float turb = 0.85 + 0.15 * sin(along * 45.0 - uTime * 68.0) * cos(vUv.x * 18.0 + uTime * 15.0);
+    float fade = pow(max(0.0, 1.0 - along), mix(1.1, 1.85, uVacuum));
+    float flicker = 0.94 + 0.06 * sin(uTime * 31.0 + along * 19.0);
+    float throttleGlow = clamp(uThrottle * 1.4, 0.0, 1.0);
+    float alpha;
+    vec3 col;
 
-    float fade = pow(max(0.0, 1.0 - along), mix(1.25, 2.2, uVacuum));
-    float alpha = radial * fade * turb * clamp(uThrottle * 1.35, 0.0, 1.0);
-    alpha += machDiamonds * radial * 0.65 * uThrottle;
+    if (uLayer > 0.5) {
+      float coreFade = pow(max(0.0, 1.0 - along), 1.35);
+      float corePulse = 0.9 + 0.1 * sin(along * 35.0 - uTime * 24.0);
+      alpha = radial * coreFade * corePulse * throttleGlow;
+      col = mix(uCoreColor, vec3(1.0), (1.0 - uIsIon) * 0.42);
+      col *= 1.65 + 0.35 * machDiamonds;
+    } else {
+      alpha = radial * fade * striation * flicker * throttleGlow;
+      alpha += machDiamonds * radial * 0.48 * uThrottle;
+      alpha += vacuumCells * radial * 0.2 * uThrottle;
+      vec3 vacTint = mix(uOuterColor, vec3(0.45, 0.55, 1.0), uVacuum * 0.65);
+      col = mix(
+        vacTint,
+        uCoreColor,
+        clamp(radial * 0.72 + (1.0 - along) * 0.42 + machDiamonds * 0.7, 0.0, 1.0)
+      );
+      col *= 1.25 + machDiamonds * 1.8 + vacuumCells * 0.45;
+    }
 
-    vec3 vacTint = mix(uOuterColor, vec3(0.45, 0.55, 1.0), uVacuum * 0.65);
-    vec3 col = mix(vacTint, uCoreColor, clamp(radial * 0.8 + (1.0 - along) * 0.45 + machDiamonds, 0.0, 1.0));
-    col *= (1.4 + machDiamonds * 1.6) * (0.6 + 0.6 * uThrottle);
-
-    gl_FragColor = vec4(col, clamp(alpha * 0.92, 0.0, 0.96));
+    gl_FragColor = vec4(col, clamp(alpha * 0.92, 0.0, uLayer > 0.5 ? 0.98 : 0.94));
   }
 `;
 
 export interface EnginePlumeEffect {
   mesh: THREE.Mesh;
   material: THREE.ShaderMaterial;
+  coreMesh: THREE.Mesh;
+  coreMaterial: THREE.ShaderMaterial;
   baseLength: number;
   baseRadius: number;
 }
@@ -101,34 +138,51 @@ export function createEnginePlume(
         ? new THREE.Color(0x6366f1)
         : new THREE.Color(0xfb923c);
 
-  const geo = new THREE.CylinderGeometry(exitRadius * 0.85, exitRadius * 0.35, 1.0, 40, 20, true);
-  // Shift so top is at y = 0 and extends down to y = -1.0
+  const geo = new THREE.CylinderGeometry(
+    exitRadius * 0.85,
+    exitRadius * 0.35,
+    1.0,
+    56,
+    32,
+    true
+  );
   geo.translate(0, -0.5, 0);
 
-  const material = new THREE.ShaderMaterial({
-    vertexShader: PLUME_VERT,
-    fragmentShader: PLUME_FRAG,
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
-    uniforms: {
+  const createMaterial = (layer: number) =>
+    new THREE.ShaderMaterial({
+      vertexShader: PLUME_VERT,
+      fragmentShader: PLUME_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      uniforms: {
       uTime: { value: 0 },
       uThrottle: { value: 0 },
       uVacuum: { value: 0 },
       uCoreColor: { value: coreColor },
       uOuterColor: { value: outerColor },
       uIsIon: { value: isIon ? 1.0 : 0.0 },
-    },
-  });
+        uLayer: { value: layer },
+      },
+    });
 
+  const material = createMaterial(0);
+  const coreMaterial = createMaterial(1);
   const mesh = new THREE.Mesh(geo, material);
+  const coreMesh = new THREE.Mesh(geo, coreMaterial);
+  coreMesh.scale.set(0.48, 0.82, 0.48);
+  coreMesh.renderOrder = 1;
   mesh.visible = false;
+  coreMesh.visible = false;
   mesh.frustumCulled = false;
+  coreMesh.frustumCulled = false;
 
   return {
     mesh,
     material,
+    coreMesh,
+    coreMaterial,
     baseLength: length,
     baseRadius: exitRadius,
   };
@@ -142,18 +196,25 @@ export function updateEnginePlume(
 ) {
   if (throttle <= 0.005) {
     plume.mesh.visible = false;
+    plume.coreMesh.visible = false;
     plume.material.uniforms.uThrottle.value = 0;
+    plume.coreMaterial.uniforms.uThrottle.value = 0;
     return;
   }
   plume.mesh.visible = true;
+  plume.coreMesh.visible = true;
   const vacuum = 1.0 - Math.min(1.0, atmoDensity / 0.6);
   const len = plume.baseLength * (0.45 + 0.75 * throttle) * (1.0 + vacuum * 0.35);
   const radScale = 1.05 + 0.55 * throttle + vacuum * 0.35;
   plume.mesh.scale.set(radScale, len, radScale);
+  plume.coreMesh.scale.set(radScale * 0.48, len * 0.82, radScale * 0.48);
 
   plume.material.uniforms.uTime.value = time;
   plume.material.uniforms.uThrottle.value = throttle;
   plume.material.uniforms.uVacuum.value = vacuum;
+  plume.coreMaterial.uniforms.uTime.value = time;
+  plume.coreMaterial.uniforms.uThrottle.value = throttle;
+  plume.coreMaterial.uniforms.uVacuum.value = vacuum;
 }
 
 const PLASMA_VERT = /* glsl */ `

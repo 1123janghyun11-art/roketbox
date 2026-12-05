@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlightHUD } from './components/FlightHUD';
 import { HelpModal } from './components/HelpModal';
 import { MapOverlay } from './components/MapOverlay';
+import { StartScreen } from './components/StartScreen';
 import { VabUI } from './components/VabUI';
 import { PARTS_MAP } from './data/partsCatalog';
 import { PRESET_BLUEPRINTS } from './data/presets';
@@ -66,6 +67,7 @@ export function App() {
 
   const [lang, setLang] = useState<Lang>('ko');
   const [mode, setMode] = useState<GameMode>('vab');
+  const [showStartScreen, setShowStartScreen] = useState(true);
   const [showHelp, setShowHelp] = useState(false);
   const [muted, setMuted] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
@@ -908,6 +910,40 @@ export function App() {
           onLaunch={handleLaunch}
           onToggleMute={handleToggleMute}
           onOpenHelp={() => setShowHelp(true)}
+        />
+      )}
+
+      {showStartScreen && mode === 'vab' && (
+        <StartScreen
+          lang={lang}
+          presets={PRESET_BLUEPRINTS}
+          onToggleLang={() => setLang((current) => (current === 'ko' ? 'en' : 'ko'))}
+          onStartEmpty={() => {
+            const emptyBlueprint: RocketBlueprint = {
+              id: `custom_${Date.now()}`,
+              name: 'New Rocket',
+              nameKo: '새 로켓',
+              description: 'Build a rocket from an empty launchpad.',
+              descriptionKo: '빈 발사대에서 직접 조립한 로켓',
+              parts: [],
+              createdAt: Date.now(),
+            };
+            setBlueprint(emptyBlueprint);
+            setUndoStack([]);
+            setRedoStack([]);
+            setSelectedInstanceId(null);
+            sceneRef.current?.focusVabRocket(emptyBlueprint);
+            setShowStartScreen(false);
+          }}
+          onSelectPreset={(preset) => {
+            const copy = structuredClone(preset);
+            setBlueprint(copy);
+            setUndoStack([]);
+            setRedoStack([]);
+            setSelectedInstanceId(null);
+            sceneRef.current?.focusVabRocket(copy);
+            setShowStartScreen(false);
+          }}
         />
       )}
 

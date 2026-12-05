@@ -130,6 +130,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
   let maxAblator = 0;
   let hasChutes = false;
   let chutesDeployed = false;
+  let hasSolarPanels = false;
 
   for (const p of vessel.parts) {
     if (p.destroyed || p.decoupled) continue;
@@ -139,6 +140,7 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
       totalFuel += p.fuelRemaining;
       maxFuel += def.fuelMass;
     }
+    if (def.meshVariant === 'solar_panel') hasSolarPanels = true;
     if (def.ablatorMax) {
       ablator += p.ablatorRemaining;
       maxAblator += def.ablatorMax;
@@ -539,6 +541,11 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
                     style={{ width: `${fuelPct}%` }}
                   />
                 </div>
+                {vessel.solarDeployed && hasSolarPanels && totalFuel < maxFuel - 0.01 && (
+                  <div className="mt-1 text-[9px] text-sky-300">
+                    {lang === 'ko' ? '태양광으로 추진제 보충 중' : 'Solar arrays are replenishing propellant'}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -589,6 +596,9 @@ export const FlightHUD: React.FC<FlightHUDProps> = ({
               </button>
               <button
                 onClick={onToggleSolar}
+                title={lang === 'ko'
+                  ? '태양광 패널을 펼쳐 전력과 추진제를 보충합니다'
+                  : 'Deploy solar arrays to recharge power and propellant'}
                 className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition ${
                   vessel.solarDeployed
                     ? 'bg-sky-500/25 border-sky-400 text-sky-200'
