@@ -389,8 +389,15 @@ export const VabUI: React.FC<VabUIProps> = ({
         </div>
 
         <div className="builder-header-actions">
-          <button type="button" className="builder-icon-button" onClick={openBlueprintLibrary} title={t.presets}>
+          <button
+            type="button"
+            className="builder-switch-blueprint"
+            onClick={openBlueprintLibrary}
+            title={lang === 'ko' ? '다른 로켓으로 바꾸기' : 'Switch to another rocket'}
+            aria-label={lang === 'ko' ? '다른 로켓으로 바꾸기' : 'Switch to another rocket'}
+          >
             <FolderOpen />
+            <span>{lang === 'ko' ? '로켓 바꾸기' : 'SWITCH ROCKET'}</span>
           </button>
           <button type="button" className="builder-icon-button" onClick={onSaveBlueprint} title={t.save} disabled={saveStatus === 'saving'}>
             <Save />

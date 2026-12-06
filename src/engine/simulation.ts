@@ -1190,7 +1190,14 @@ export function stepVesselPhysics(
       p.legDeployed = vessel.gearDeployed;
       p.legProgress += (target - p.legProgress) * Math.min(1, dt * 3.5);
     } else if (def.meshVariant === 'parachute') {
-      if (p.chuteState === 'semi' && vessel.altitudeAGL < 1800 && vessel.surfaceSpeed < 240) {
+      const fullDeploymentAltitude = Math.min(10_000, body.atmosphereHeight * 0.3);
+      if (
+        body.hasAtmosphere &&
+        p.chuteState === 'semi' &&
+        vessel.altitudeAGL < fullDeploymentAltitude &&
+        vessel.verticalSpeed < 0 &&
+        vessel.surfaceSpeed < 240
+      ) {
         p.chuteState = 'full';
         spaceAudio.playChute();
       }

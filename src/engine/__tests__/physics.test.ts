@@ -441,6 +441,34 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(v3Dot(rocketUp, landingUp)).toBeGreaterThan(0.999999);
   });
 
+  it('fully opens recovery parachutes early enough for atmospheric descent', () => {
+    const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0, 'earth');
+    const earth = BODY_MAP.earth;
+    const chute = vessel.parts.find(
+      (part) => PARTS_MAP[part.partId]?.meshVariant === 'parachute'
+    );
+    if (!chute) throw new Error('The recovery preset must include a parachute.');
+
+    vessel.landed = false;
+    vessel.position = { x: 0, y: earth.radius + 5000, z: 0 };
+    vessel.velocity = { x: 0, y: -100, z: 0 };
+    vessel.altitudeAGL = 5000;
+    vessel.surfaceSpeed = 100;
+    vessel.verticalSpeed = -100;
+    chute.chuteState = 'semi';
+
+    stepVesselPhysics(
+      vessel,
+      0.05,
+      { pitch: 0, yaw: 0, roll: 0 },
+      0.05,
+      'earth',
+      new Set()
+    );
+
+    expect(chute.chuteState).toBe('full');
+  });
+
   it('propagates stable orbit on rails without energy drift', () => {
     const earth = BODY_MAP['earth'];
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0);
