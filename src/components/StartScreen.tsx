@@ -115,7 +115,7 @@ export function StartScreen({
         </button>
         <div className="start-presets-heading">
           <span className="start-eyebrow">{isKo ? 'ROCKET GARAGE' : 'ROCKET GARAGE'}</span>
-          <strong>{isKo ? '완성된 로켓 30종' : '30 assembled rockets'}</strong>
+          <strong>{isKo ? '완성된 로켓 31종' : '31 assembled rockets'}</strong>
           <small>{isKo ? '선택하면 바로 편집할 수 있어요' : 'Choose one to open it in the editor'}</small>
         </div>
       </section>

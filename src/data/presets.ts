@@ -360,11 +360,50 @@ function buildDeepSpaceProbe(): RocketBlueprint {
   };
 }
 
+function buildAbyssTenStage(): RocketBlueprint {
+  const { root: pod, b } = createBuilder('pod_mk2', 78, 9, 'stainless');
+  const dockingPort = b.addTop(pod.instanceId, 'docking_port', 9, 'gold');
+  b.addTop(dockingPort.instanceId, 'parachute_mk1', 9, 'classic');
+  b.addRadial(pod.instanceId, 'rcs_block', 4, -0.3, 9);
+
+  const heatShield = b.addBottom(pod.instanceId, 'heat_shield_18', 9);
+  let landerTank = b.addBottom(heatShield.instanceId, 'tank_m_short', 9, 'gold');
+  b.addRadial(landerTank.instanceId, 'landing_leg', 4, -1.2, 9, undefined, Math.PI / 4);
+  b.addRadial(landerTank.instanceId, 'solar_panel', 4, 0.6, 9);
+  landerTank = b.addBottom(landerTank.instanceId, 'tank_adapter_25_125', 9, 'gold');
+  let engine = b.addBottom(landerTank.instanceId, 'engine_terrier', 9);
+  b.addRadial(landerTank.instanceId, 'engine_terrier', 4, -2.0, 9);
+  let separator = b.addBottom(engine.instanceId, 'decoupler_250', 9);
+
+  for (let stage = 8; stage >= 1; stage--) {
+    const tankId = stage >= 5 ? 'tank_m_short' : 'tank_m_long';
+    const tank = b.addBottom(separator.instanceId, tankId, stage, stage % 2 ? 'cryo' : 'stainless');
+    const stageEngine = b.addBottom(tank.instanceId, 'engine_hawk', stage);
+    b.addRadial(tank.instanceId, 'engine_hawk', stage >= 5 ? 2 : 3, -1.4, stage);
+    separator = b.addBottom(stageEngine.instanceId, 'decoupler_250', stage);
+  }
+
+  const coreTank = b.addBottom(separator.instanceId, 'tank_l_heavy', 0, 'cryo');
+  b.addBottom(coreTank.instanceId, 'engine_titan', 0);
+  b.addRadial(coreTank.instanceId, 'engine_hawk', 4, -2.2, 0);
+
+  return {
+    id: 'preset_abyss_ten_stage',
+    name: 'ABYSS X — Ten-Stage Returner',
+    nameKo: 'ABYSS X — 10단 귀환형 초대형 로켓',
+    description: 'An enormous ten-stage super-heavy launch vehicle with a recoverable, powered lander and a clustered Titan core.',
+    descriptionKo: '타이탄 코어와 다중 클러스터 부스터, 동력 착륙선·귀환 캡슐을 갖춘 10단 초대형 로켓입니다.',
+    parts: b.parts,
+    createdAt: 31,
+  };
+}
+
 const CORE_PRESETS: RocketBlueprint[] = [
   buildExplorer1(),
   buildLunarLander(),
   buildMarsHeavy(),
   buildDeepSpaceProbe(),
+  buildAbyssTenStage(),
 ];
 
 const PRESET_VARIANTS: Array<{
@@ -407,14 +446,37 @@ function createPresetVariant(
   index: number
 ): RocketBlueprint {
   const source = CORE_PRESETS[variant.base];
+  const instanceIds = new Map(
+    source.parts.map((part) => [
+      part.instanceId,
+      `${part.instanceId}_variant_${index + 1}`,
+    ])
+  );
   const layoutOrdinal = PRESET_VARIANTS.slice(0, index)
     .filter((entry) => entry.base === variant.base)
     .length;
-  const parts = source.parts.map((part, partIndex) => ({
-    ...part,
-    instanceId: `${part.instanceId}_variant_${index + 1}`,
-    skin: partIndex % 3 === 0 ? variant.accent : variant.skin,
-  }));
+  const parts = source.parts.map((part, partIndex) => {
+    const instanceId = instanceIds.get(part.instanceId);
+    if (!instanceId) throw new Error(`Preset ${source.id} has an unmapped part ID.`);
+    let parentId: string | null = null;
+    if (part.parentId) {
+      const mappedParentId = instanceIds.get(part.parentId);
+      if (!mappedParentId) {
+        throw new Error(`Preset ${source.id} has an unmapped parent ID.`);
+      }
+      parentId = mappedParentId;
+    }
+
+    return {
+      ...part,
+      instanceId,
+      parentId,
+      symmetryGroupId: part.symmetryGroupId
+        ? `${part.symmetryGroupId}_variant_${index + 1}`
+        : undefined,
+      skin: partIndex % 3 === 0 ? variant.accent : variant.skin,
+    };
+  });
   const root = parts.find((part) => part.parentId === null);
   if (!root) throw new Error(`Preset ${source.id} is missing its root part.`);
 
@@ -466,6 +528,7 @@ function createPresetVariant(
 }
 
 export const PRESET_BLUEPRINTS: RocketBlueprint[] = [
-  ...CORE_PRESETS,
+  ...CORE_PRESETS.slice(0, 4),
   ...PRESET_VARIANTS.map(createPresetVariant),
+  CORE_PRESETS[4],
 ];

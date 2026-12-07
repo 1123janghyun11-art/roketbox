@@ -47,16 +47,16 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.crashed).toBe(false);
   });
 
-  it('provides 30 editable assembled rocket designs', () => {
-    expect(PRESET_BLUEPRINTS).toHaveLength(30);
-    expect(new Set(PRESET_BLUEPRINTS.map((blueprint) => blueprint.id)).size).toBe(30);
+  it('provides 31 editable assembled rocket designs', () => {
+    expect(PRESET_BLUEPRINTS).toHaveLength(31);
+    expect(new Set(PRESET_BLUEPRINTS.map((blueprint) => blueprint.id)).size).toBe(31);
     const partSignatures = PRESET_BLUEPRINTS.map((blueprint) =>
       blueprint.parts.map((part) => part.partId).sort().join(',')
     );
     const duplicateLayouts = PRESET_BLUEPRINTS.filter(
       (_, index) => partSignatures.indexOf(partSignatures[index]) !== index
     ).map((blueprint) => blueprint.id);
-    expect(new Set(partSignatures).size, duplicateLayouts.join(', ')).toBe(30);
+    expect(new Set(partSignatures).size, duplicateLayouts.join(', ')).toBe(31);
     for (const blueprint of PRESET_BLUEPRINTS) {
       expect(blueprint.parts.length).toBeGreaterThan(0);
       expect(new Set(blueprint.parts.map((part) => part.instanceId)).size)
@@ -72,6 +72,73 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       expect(stats.launchTWR).toBeGreaterThan(1.2);
       expect(stats.totalDeltaV, bp.id).toBeGreaterThan(3500);
       expect(stats.totalWetMass).toBeGreaterThan(stats.totalDryMass);
+    }
+  });
+
+  it('lifts every assembled preset off the launch pad with fueled stage-zero engines', () => {
+    for (const blueprint of PRESET_BLUEPRINTS) {
+      const vessel = spawnVesselFromBlueprint(blueprint);
+      vessel.throttle = 1;
+      triggerStage(vessel);
+
+      const activeEngines = vessel.parts.filter(
+        (part) => part.activeEngine && PARTS_MAP[part.partId]?.stageAction === 'engine'
+      );
+      const activeEngineStatus = activeEngines
+        .map((engine) => `${engine.partId}:${hasEnginePropellant(vessel, engine)}`)
+        .join(', ');
+      expect(activeEngines.some((engine) => hasEnginePropellant(vessel, engine)),
+        `${blueprint.id}: ${activeEngineStatus || 'no active stage-zero engine'}`)
+        .toBe(true);
+
+      for (let frame = 0; frame < 20; frame++) {
+        stepVesselPhysics(vessel, 0.05, { pitch: 0, yaw: 0, roll: 0 }, frame * 0.05, null, new Set());
+      }
+
+      expect(vessel.landed, blueprint.id).toBe(false);
+      expect(vessel.altitudeASL, blueprint.id).toBeGreaterThan(1);
+    }
+  });
+
+  it('builds a powered, landable ten-stage rocket with working stage separation', () => {
+    const blueprint = PRESET_BLUEPRINTS.find((entry) => entry.id === 'preset_abyss_ten_stage');
+    expect(blueprint).toBeDefined();
+    if (!blueprint) return;
+
+    const engineStages = new Set(
+      blueprint.parts
+        .filter((part) => PARTS_MAP[part.partId]?.stageAction === 'engine')
+        .map((part) => part.stage)
+    );
+    expect([...engineStages].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(blueprint.parts.filter((part) => part.partId === 'landing_leg')).toHaveLength(4);
+    expect(blueprint.parts.some((part) => part.partId === 'parachute_mk1')).toBe(true);
+
+    const vessel = spawnVesselFromBlueprint(blueprint);
+    vessel.throttle = 1;
+    triggerStage(vessel);
+    const firstStageEngines = vessel.parts.filter(
+      (part) => part.activeEngine && part.stage === 0
+    );
+    expect(firstStageEngines.length).toBeGreaterThan(0);
+    expect(firstStageEngines.some((engine) => hasEnginePropellant(vessel, engine))).toBe(true);
+
+    const debris = triggerStage(vessel);
+    expect(debris.length).toBeGreaterThan(0);
+    expect(vessel.parts.filter((part) => part.stage === 0).every((part) => part.decoupled))
+      .toBe(true);
+    for (let stage = 1; stage <= 9; stage++) {
+      if (stage > 1) {
+        expect(triggerStage(vessel).length).toBeGreaterThan(0);
+      }
+      const activeStageEngines = vessel.parts.filter(
+        (part) => part.stage === stage && part.activeEngine
+      );
+      expect(activeStageEngines.length, `stage ${stage}`).toBeGreaterThan(0);
+      expect(
+        activeStageEngines.some((engine) => hasEnginePropellant(vessel, engine)),
+        `stage ${stage} has no accessible propellant`
+      ).toBe(true);
     }
   });
 
