@@ -154,6 +154,7 @@ export interface VesselState {
   destinationArrivalTime?: number;
   destinationTransferTargetId?: string;
   destinationTransferVelocity?: Vec3;
+  destinationPlanRetryTime?: number;
   autoLaunchBodyId?: string;
   rcsEnabled: boolean;
   gearDeployed: boolean;

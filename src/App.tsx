@@ -19,6 +19,7 @@ import {
   isLandedAtDestination,
   isLandingApproach,
   shouldAutoStageSpentBoosters,
+  shouldAutoStageForTransfer,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
   stepVesselPhysics,
@@ -239,6 +240,7 @@ export function App() {
         const selectedTarget = targetBodyIdRef.current;
         let destinationDistance = Infinity;
         let destinationAlignment = 1;
+        let destinationTimeToSoi = Infinity;
         if (vessel.autoLanding && selectedTarget && !vessel.landed && !vessel.crashed) {
           vessel.gearDeployed = true;
           if (selectedTarget === vessel.soiBodyId) {
@@ -263,6 +265,7 @@ export function App() {
                 simTimeRef.current
               );
               destinationDistance = guidance?.distance ?? Infinity;
+              destinationTimeToSoi = guidance?.timeToSoi ?? Infinity;
               const nose = rotateVecByQuat(
                 { x: 0, y: 1, z: 0 },
                 vessel.quaternion
@@ -288,6 +291,7 @@ export function App() {
           );
           if (
             shouldAutoStageSpentBoosters(vessel) ||
+            shouldAutoStageForTransfer(vessel) ||
             (!usableEngineActive && hasFutureEngine)
           ) {
             const stagedDebris = triggerStage(vessel);
@@ -326,18 +330,27 @@ export function App() {
           target != null &&
           destinationDistance > target.soiRadius * 2;
         if (aiCruising && timeWarpRef.current === 1) {
-          timeWarpRef.current = 250;
-          setTimeWarp(250);
+          timeWarpRef.current = 25_000;
+          setTimeWarp(25_000);
         }
         const maxWarp = inAtmo || anyBurning || (autoLandingActive && !aiCruising)
           ? 5
           : aiCruising
-            ? 250
+            ? Number.isFinite(destinationTimeToSoi)
+              ? Math.max(
+                  1,
+                  Math.min(
+                    25_000,
+                    Math.floor((destinationTimeToSoi * 0.05) / rawDt)
+                  )
+                )
+              : 25_000
             : 50000;
 
         if (timeWarpRef.current > maxWarp) {
-          timeWarpRef.current = 1;
-          setTimeWarp(1);
+          const safeWarp = aiCruising ? maxWarp : 1;
+          timeWarpRef.current = safeWarp;
+          setTimeWarp(safeWarp);
         }
 
         const warp = timeWarpRef.current;
@@ -980,6 +993,7 @@ export function App() {
               vessel.destinationArrivalTime = undefined;
               vessel.destinationTransferTargetId = undefined;
               vessel.destinationTransferVelocity = undefined;
+              vessel.destinationPlanRetryTime = undefined;
               if (timeWarpRef.current > 5) {
                 timeWarpRef.current = 1;
                 setTimeWarp(1);

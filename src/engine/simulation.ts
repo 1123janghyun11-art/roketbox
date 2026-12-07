@@ -404,10 +404,39 @@ export function shouldAutoStageSpentBoosters(vessel: VesselState): boolean {
   );
 }
 
+export function shouldAutoStageForTransfer(vessel: VesselState): boolean {
+  if (!vessel.autoAscentComplete) return false;
+
+  const activeEngineStages = vessel.parts
+    .filter(
+      (part) =>
+        !part.destroyed &&
+        !part.decoupled &&
+        part.activeEngine &&
+        part.stage < vessel.currentStage &&
+        PARTS_MAP[part.partId]?.stageAction === 'engine'
+    )
+    .map((part) => part.stage);
+  if (activeEngineStages.length === 0) return false;
+
+  const latestActiveStage = Math.max(...activeEngineStages);
+  if (vessel.currentStage - latestActiveStage <= 1) return false;
+
+  return vessel.parts.some(
+    (part) =>
+      !part.destroyed &&
+      !part.decoupled &&
+      !part.activeEngine &&
+      part.stage === vessel.currentStage &&
+      PARTS_MAP[part.partId]?.stageAction === 'engine'
+  );
+}
+
 export interface DestinationGuidance {
   direction: Vec3;
   throttle: number;
   distance: number;
+  timeToSoi: number;
 }
 
 export function solveLambertDepartureVelocity(
@@ -678,15 +707,44 @@ export function getDestinationGuidance(
     vessel.destinationTransferTargetId = targetBodyId;
     vessel.destinationTransferVelocity = undefined;
     vessel.destinationArrivalTime = undefined;
+    vessel.destinationPlanRetryTime = undefined;
   }
   const vesselState = getVesselStateRelativeToBody(vessel, centralBody.id, simTime);
   const targetState = getBodyStateRelativeToParent(targetBody, simTime);
-  const distanceNow = v3Len(v3Sub(targetState.pos, vesselState.position));
+  const relativePosition = v3Sub(targetState.pos, vesselState.position);
+  const relativeVelocity = v3Sub(targetState.vel, vesselState.velocity);
+  const distanceNow = v3Len(relativePosition);
+  const closingSpeed = distanceNow > 0
+    ? -v3Dot(relativePosition, relativeVelocity) / distanceNow
+    : 0;
+  const timeToSoi = distanceNow <= targetBody.soiRadius
+    ? 0
+    : closingSpeed > 1e-3
+      ? (distanceNow - targetBody.soiRadius) / closingSpeed
+      : Infinity;
+  if (
+    !vessel.destinationTransferVelocity &&
+    vessel.destinationPlanRetryTime &&
+    simTime < vessel.destinationPlanRetryTime
+  ) {
+    const parkingOrbitGuidance = getAutoAscentGuidance(
+      vessel,
+      targetBodyId,
+      simTime
+    );
+    return {
+      direction: parkingOrbitGuidance.direction,
+      throttle: parkingOrbitGuidance.throttle,
+      distance: distanceNow,
+      timeToSoi,
+    };
+  }
   if (distanceNow < targetBody.soiRadius * 0.8) {
     return {
       direction: v3Norm(v3Sub(targetState.pos, vesselState.position)),
       throttle: 0,
       distance: distanceNow,
+      timeToSoi,
     };
   }
 
@@ -731,6 +789,7 @@ export function getDestinationGuidance(
         ? Math.min(1, requestedDeltaV / (maxAcceleration * 5))
         : 0,
       distance: distanceNow,
+        timeToSoi,
     };
   }
   const solveTransferPlans = (flightTime: number) => {
@@ -788,25 +847,23 @@ export function getDestinationGuidance(
   }
 
   if (!transferPlan) {
-    const fallbackPlan = transferPlans.sort(
-      (a, b) => v3Len(a.deltaVelocity) - v3Len(b.deltaVelocity)
-    )[0];
-    if (!fallbackPlan) {
-      return {
-        direction: v3Norm(v3Sub(targetState.pos, vesselState.position)),
-        throttle: 0,
-        distance: distanceNow,
-      };
-    }
+    vessel.destinationPlanRetryTime = simTime + 10;
+    const parkingOrbitGuidance = getAutoAscentGuidance(
+      vessel,
+      targetBodyId,
+      simTime
+    );
     return {
-      direction: v3Norm(fallbackPlan.deltaVelocity),
-      throttle: 0,
+      direction: parkingOrbitGuidance.direction,
+      throttle: parkingOrbitGuidance.throttle,
       distance: distanceNow,
+      timeToSoi,
     };
   }
 
   const deltaVelocity = transferPlan.deltaVelocity;
   vessel.destinationTransferVelocity = transferPlan.velocity;
+  vessel.destinationPlanRetryTime = undefined;
   const requestedDeltaV = v3Len(deltaVelocity);
   if (!vessel.destinationArrivalTime || currentFlightTime === null) {
     vessel.destinationArrivalTime = simTime + transferPlan.flightTime;
@@ -820,6 +877,7 @@ export function getDestinationGuidance(
       ? Math.min(1, requestedDeltaV / (maxAcceleration * 5))
       : 0,
     distance: distanceNow,
+    timeToSoi,
   };
 }
 
@@ -1753,6 +1811,7 @@ export function stepVesselPhysics(
         vessel.destinationArrivalTime = undefined;
         vessel.destinationTransferTargetId = undefined;
         vessel.destinationTransferVelocity = undefined;
+        vessel.destinationPlanRetryTime = undefined;
         vessel.throttle = 0;
         vessel.sasMode = 'HOLD';
       }

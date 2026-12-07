@@ -21,6 +21,7 @@ import {
   isAutoAscentComplete,
   isLandedAtDestination,
   shouldAutoStageSpentBoosters,
+  shouldAutoStageForTransfer,
   solveLambertDepartureVelocity,
   spawnVesselFromBlueprint,
   stepVesselOnRails,
@@ -976,6 +977,9 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     let simTime = 0;
     let warp = 1;
     const frameDuration = 0.05;
+    let lastStage = vessel.currentStage;
+    let lastAscentComplete = vessel.autoAscentComplete;
+    const flightTrace: string[] = [];
 
     for (
       let frame = 0;
@@ -984,6 +988,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     ) {
       let destinationDistance = Infinity;
       let destinationAlignment = 1;
+      let destinationTimeToSoi = Infinity;
       const body = BODY_MAP[vessel.soiBodyId];
 
       if (vessel.autoLanding && !vessel.landed) {
@@ -997,6 +1002,7 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
           vessel.sasMode = 'TARGET';
           const guidance = getDestinationGuidance(vessel, targetBodyId, simTime);
           destinationDistance = guidance?.distance ?? Infinity;
+          destinationTimeToSoi = guidance?.timeToSoi ?? Infinity;
           const nose = rotateVecByQuat({ x: 0, y: 1, z: 0 }, vessel.quaternion);
           destinationAlignment = guidance
             ? Math.max(0, v3Dot(nose, guidance.direction))
@@ -1015,7 +1021,11 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
             part.stage >= vessel.currentStage &&
             PARTS_MAP[part.partId]?.stageAction === 'engine'
         );
-        if (shouldAutoStageSpentBoosters(vessel) || (!usableEngineActive && hasFutureEngine)) {
+        if (
+          shouldAutoStageSpentBoosters(vessel) ||
+          shouldAutoStageForTransfer(vessel) ||
+          (!usableEngineActive && hasFutureEngine)
+        ) {
           triggerStage(vessel);
         }
       }
@@ -1036,13 +1046,21 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
         Number.isFinite(destinationDistance) &&
         destinationDistance > target.soiRadius * 2;
 
-      if (aiCruising && warp === 1) warp = 250;
+      if (aiCruising && warp === 1) warp = 25_000;
       const maxWarp = inAtmo || anyBurning || (vessel.autoLanding && !aiCruising)
         ? 5
         : aiCruising
-          ? 250
+          ? Number.isFinite(destinationTimeToSoi)
+            ? Math.max(
+                1,
+                Math.min(
+                  25_000,
+                  Math.floor((destinationTimeToSoi * 0.05) / frameDuration)
+                )
+              )
+            : 25_000
           : 50_000;
-      if (warp > maxWarp) warp = 1;
+      if (warp > maxWarp) warp = aiCruising ? maxWarp : 1;
 
       if (warp <= 5) {
         const substeps = Math.max(2, warp * 2);
@@ -1063,9 +1081,64 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
         simTime += warpDt;
         stepVesselOnRails(vessel, warpDt, simTime, milestones);
       }
+      if (
+        vessel.currentStage !== lastStage ||
+        vessel.autoAscentComplete !== lastAscentComplete ||
+        simTime > 500 && simTime < 520 ||
+        vessel.crashed ||
+        vessel.soiBodyId === targetBodyId
+      ) {
+        flightTrace.push(JSON.stringify({
+          time: simTime,
+          stage: vessel.currentStage,
+          ascentComplete: vessel.autoAscentComplete,
+          soi: vessel.soiBodyId,
+          altitude: Math.round(vessel.altitudeASL),
+          speed: Math.round(vessel.surfaceSpeed),
+          radialSpeed: Math.round(v3Dot(vessel.velocity, {
+            x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+            y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+            z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+          })),
+          throttle: Number(vessel.throttle.toFixed(2)),
+          arrivalTime: vessel.destinationArrivalTime,
+          transferVelocity: vessel.destinationTransferVelocity,
+          engines: vessel.parts
+            .filter((part) => PARTS_MAP[part.partId]?.stageAction === 'engine')
+            .map((part) => [part.partId, part.stage, part.activeEngine, part.currentThrottle,
+              Number(part.fuelRemaining.toFixed(2))]),
+          fuel: vessel.parts
+            .filter((part) => PARTS_MAP[part.partId]?.fuelType === 'liquid')
+            .map((part) => [part.partId, Number(part.fuelRemaining.toFixed(2)), part.decoupled]),
+        }));
+        lastStage = vessel.currentStage;
+        lastAscentComplete = vessel.autoAscentComplete;
+      }
     }
 
-    expect(vessel.landed).toBe(true);
+    expect(vessel.landed, JSON.stringify({
+      crashed: vessel.crashed,
+      soiBodyId: vessel.soiBodyId,
+      altitudeASL: vessel.altitudeASL,
+      altitudeAGL: vessel.altitudeAGL,
+      speed: vessel.surfaceSpeed,
+      verticalSpeed: vessel.verticalSpeed,
+      simTime,
+      autoLanding: vessel.autoLanding,
+      autoAscentComplete: vessel.autoAscentComplete,
+      sasMode: vessel.sasMode,
+      throttle: vessel.throttle,
+      position: vessel.position,
+      velocity: vessel.velocity,
+      transferTarget: vessel.destinationTransferTargetId,
+      arrivalTime: vessel.destinationArrivalTime,
+      stage: vessel.currentStage,
+      engines: vessel.parts
+        .filter((part) => PARTS_MAP[part.partId]?.stageAction === 'engine')
+        .map((part) => [part.partId, part.stage, part.activeEngine, part.currentThrottle,
+          part.fuelRemaining, hasEnginePropellant(vessel, part)]),
+      trace: flightTrace.slice(-12),
+    })).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
     expect(vessel.soiBodyId).toBe(targetBodyId);
