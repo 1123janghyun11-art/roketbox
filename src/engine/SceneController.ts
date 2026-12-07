@@ -483,7 +483,8 @@ export class SceneController {
             this.onRequestFlight?.();
           }
         } else {
-          this.camDist = Math.max(4.5, Math.min(260, this.camDist * factor));
+          const maxDistance = this.mode === 'vab' ? 2000 : 260;
+          this.camDist = Math.max(4.5, Math.min(maxDistance, this.camDist * factor));
 
           if (
             this.mode === 'flight' &&
@@ -517,7 +518,9 @@ export class SceneController {
     const renderPass = this.composer.passes[0] as RenderPass;
     if (mode === 'vab') {
       renderPass.scene = this.vabScene;
-      this.camDist = Math.min(this.camDist, 56);
+      if (this.currentBlueprint) {
+        this.focusVabRocket(this.currentBlueprint);
+      }
       this.bloomPass.strength = 0.36;
     } else if (mode === 'flight') {
       renderPass.scene = this.flightScene;
@@ -639,8 +642,14 @@ export class SceneController {
     const stats = computeRocketStats(bp.parts);
     this.vabTargetX = 0;
     this.vabTargetZ = 0;
-    this.vabTargetY = Math.max(4, stats.height * 0.48 + 0.35);
-    this.camDist = Math.max(18, Math.min(46, stats.height * 1.35 + 4));
+    this.vabTargetY = Math.max(4, stats.height * 0.5 + 0.35);
+    const verticalHalfFov = THREE.MathUtils.degToRad(this.camera.fov * 0.5);
+    const horizontalHalfFov = Math.atan(
+      Math.tan(verticalHalfFov) * Math.max(0.1, this.camera.aspect)
+    );
+    const verticalFit = stats.height / (2 * Math.tan(verticalHalfFov));
+    const horizontalFit = stats.width / (2 * Math.tan(horizontalHalfFov));
+    this.camDist = Math.max(18, Math.max(verticalFit, horizontalFit) * 1.5 + 4);
   }
 
   private panVabCamera(dx: number, dy: number) {
