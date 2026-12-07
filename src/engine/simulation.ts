@@ -28,7 +28,8 @@ import {
   v3Sub,
 } from './math3d';
 import {
-  EARTH_LAUNCHPAD_DIR,
+  LAUNCHPAD_CAPTURE_RADIUS,
+  LAUNCHPAD_DIR,
   LAUNCHPAD_ELEVATION,
   sampleSurfaceElevation,
 } from './terrain';
@@ -192,7 +193,7 @@ export function computeVesselGeometryFrame(parts: PlacedPart[]): {
 }
 
 /**
- * Spawn a fresh VesselState on the Earth Launchpad from a blueprint.
+ * Spawn a fresh VesselState on the shared body launchpad from a blueprint.
  */
 export function spawnVesselFromBlueprint(
   blueprint: RocketBlueprint,
@@ -242,7 +243,7 @@ export function spawnVesselFromBlueprint(
   const rMag = body.radius + LAUNCHPAD_ELEVATION + comHeightAboveBottom;
 
   const spin = getBodySpinAngle(body, simTime);
-  const upDir = rotateY(EARTH_LAUNCHPAD_DIR, spin);
+  const upDir = rotateY(LAUNCHPAD_DIR, spin);
   const pos = v3Scale(upDir, rMag);
   const omega = getBodyAngularVelocity(body);
   const vel = v3Cross(omega, pos);
@@ -591,9 +592,25 @@ export function isAutoAscentComplete(vessel: VesselState): boolean {
 
 export function isLandedAtDestination(
   vessel: VesselState,
-  targetBodyId: string
+  targetBodyId: string,
+  simTime = 0
 ): boolean {
-  return vessel.landed && vessel.soiBodyId === targetBodyId;
+  const body = BODY_MAP[targetBodyId];
+  if (!vessel.landed || vessel.soiBodyId !== targetBodyId || !body) return false;
+  const localDirection = rotateY(
+    v3Norm(vessel.position),
+    -getBodySpinAngle(body, simTime)
+  );
+  const padCosine = Math.max(
+    -1,
+    Math.min(
+      1,
+      localDirection.x * LAUNCHPAD_DIR.x +
+        localDirection.y * LAUNCHPAD_DIR.y +
+        localDirection.z * LAUNCHPAD_DIR.z
+    )
+  );
+  return Math.acos(padCosine) * body.radius <= LAUNCHPAD_CAPTURE_RADIUS;
 }
 
 export interface AscentGuidance {
@@ -1169,7 +1186,7 @@ function getLandingGuidanceAcceleration(
   );
   const horizontalVelocity = v3Sub(surfaceVelocity, v3Scale(up, verticalSpeed));
   const targetUp = rotateY(
-    EARTH_LAUNCHPAD_DIR,
+    LAUNCHPAD_DIR,
     getBodySpinAngle(body, simTime)
   );
   const targetCosine = Math.max(-1, Math.min(1, v3Dot(up, targetUp)));
@@ -1791,12 +1808,19 @@ export function stepVesselPhysics(
     } else {
       // Safe touchdown or splashdown!
       vessel.landed = true;
-      const aiTouchdown = vessel.autoLanding && targetBodyId === body.id;
+      const aiLandingTarget = vessel.autoLanding && targetBodyId === body.id;
+      const landingMissDistance = Math.acos(Math.max(
+        -1,
+        Math.min(1, v3Dot(dirLocalNew, LAUNCHPAD_DIR))
+      )) * body.radius;
+      const aiTouchdown =
+        aiLandingTarget && landingMissDistance <= LAUNCHPAD_CAPTURE_RADIUS;
+      // Capture only a genuine near-pad touchdown; do not move off-target landings.
       const touchdownDirection = aiTouchdown
-        ? rotateY(EARTH_LAUNCHPAD_DIR, spinNew)
+        ? rotateY(LAUNCHPAD_DIR, spinNew)
         : upNew;
       const touchdownLocalDirection = aiTouchdown
-        ? EARTH_LAUNCHPAD_DIR
+        ? LAUNCHPAD_DIR
         : dirLocalNew;
       const touchdownElevation = sampleSurfaceElevation(
         body,
@@ -1805,7 +1829,7 @@ export function stepVesselPhysics(
         touchdownLocalDirection.z
       );
       const touchdownRadius = body.radius + touchdownElevation + bottomClearance;
-      if (aiTouchdown) {
+      if (vessel.autoLanding && targetBodyId === body.id) {
         vessel.autoLanding = false;
         vessel.autoAscentComplete = false;
         vessel.destinationArrivalTime = undefined;
@@ -1833,6 +1857,16 @@ export function stepVesselPhysics(
           detailKo: `AI가 속도와 중력을 계산해 ${impactSpeed.toFixed(1)} m/s로 안전하게 착륙했습니다.`,
           timestamp: simTime,
           type: 'milestone',
+        });
+      } else if (aiLandingTarget && !vessel.isDebris) {
+        callbacks?.onMilestone?.({
+          id: `ai_landing_missed_${body.id}_${Math.floor(simTime)}`,
+          title: `Landed outside ${body.name} pad`,
+          titleKo: `${body.nameKo} 착륙장 밖에 착륙했습니다`,
+          detail: `Touchdown was ${landingMissDistance.toFixed(0)} m from the launch and landing pad.`,
+          detailKo: `발사·착륙장 중심에서 ${landingMissDistance.toFixed(0)} m 벗어난 곳에 착륙했습니다.`,
+          timestamp: simTime,
+          type: 'warning',
         });
       }
 

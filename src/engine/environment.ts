@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BODY_MAP, SOLAR_SYSTEM } from '../data/solarSystem';
 import { CelestialBodyDef } from '../types/physics';
 import {
-  EARTH_LAUNCHPAD_DIR,
+  LAUNCHPAD_DIR,
   LAUNCHPAD_ELEVATION,
   fbm3D,
   sampleSurfaceElevation,
@@ -1430,7 +1430,7 @@ export function createStarfield(starCount = 4500): THREE.Points {
 }
 
 /**
- * Computes exact body-local transform for the Earth Launch Complex at EARTH_LAUNCHPAD_DIR.
+ * Computes the shared body-local transform for the launch complex on a solid body.
  */
 export function alignLaunchComplexToEarth(complex: THREE.Group) {
   alignLaunchComplexToBody(complex, BODY_MAP.earth);
@@ -1441,13 +1441,13 @@ export function alignLaunchComplexToBody(
   body: CelestialBodyDef
 ) {
   const normal = new THREE.Vector3(
-    EARTH_LAUNCHPAD_DIR.x,
-    EARTH_LAUNCHPAD_DIR.y,
-    EARTH_LAUNCHPAD_DIR.z
+    LAUNCHPAD_DIR.x,
+    LAUNCHPAD_DIR.y,
+    LAUNCHPAD_DIR.z
   ).normalize();
   const pos = normal.clone().multiplyScalar(body.radius + LAUNCHPAD_ELEVATION);
   complex.position.copy(pos);
-  // Align local +Y to Earth radial normal
+  // Align local +Y to the body's radial normal
   complex.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normal);
 }
 

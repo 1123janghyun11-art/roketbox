@@ -786,7 +786,7 @@ export function App() {
     if (!vessel) return;
     targetBodyIdRef.current = destinationId;
     setTargetBodyId(destinationId);
-    if (isLandedAtDestination(vessel, destinationId)) {
+    if (isLandedAtDestination(vessel, destinationId, simTimeRef.current)) {
       vessel.autoLanding = false;
       vessel.autoAscentComplete = false;
       vessel.throttle = 0;

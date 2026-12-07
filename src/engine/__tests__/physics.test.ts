@@ -13,6 +13,7 @@ import {
 } from '../math3d';
 import {
   getAutoAscentGuidance,
+  getBodySpinAngle,
   getDestinationGuidance,
   getDestinationTransferDuration,
   getVesselBottomClearance,
@@ -20,6 +21,7 @@ import {
   getSasTargetDirection,
   isAutoAscentComplete,
   isLandedAtDestination,
+  rotateY,
   shouldAutoStageSpentBoosters,
   shouldAutoStageForTransfer,
   solveLambertDepartureVelocity,
@@ -28,7 +30,12 @@ import {
   stepVesselPhysics,
   triggerStage,
 } from '../simulation';
-import { EARTH_LAUNCHPAD_DIR, LAUNCHPAD_ELEVATION, sampleSurfaceElevation } from '../terrain';
+import {
+  LAUNCHPAD_CAPTURE_RADIUS,
+  LAUNCHPAD_DIR,
+  LAUNCHPAD_ELEVATION,
+  sampleSurfaceElevation,
+} from '../terrain';
 
 describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
   it('starts an empty blueprint as a stationary, non-crashed flight vessel', () => {
@@ -143,13 +150,13 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     }
   });
 
-  it('keeps the Earth launch zone flat at LAUNCHPAD_ELEVATION', () => {
+  it('keeps the shared launch and landing zone flat at LAUNCHPAD_ELEVATION', () => {
     const earth = BODY_MAP['earth'];
     const elev = sampleSurfaceElevation(
       earth,
-      EARTH_LAUNCHPAD_DIR.x,
-      EARTH_LAUNCHPAD_DIR.y,
-      EARTH_LAUNCHPAD_DIR.z
+      LAUNCHPAD_DIR.x,
+      LAUNCHPAD_DIR.y,
+      LAUNCHPAD_DIR.z
     );
     expect(Math.abs(elev - LAUNCHPAD_ELEVATION)).toBeLessThan(0.5);
   });
@@ -164,14 +171,15 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
       const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0], 0, body.id);
       const padElevation = sampleSurfaceElevation(
         body,
-        EARTH_LAUNCHPAD_DIR.x,
-        EARTH_LAUNCHPAD_DIR.y,
-        EARTH_LAUNCHPAD_DIR.z
+        LAUNCHPAD_DIR.x,
+        LAUNCHPAD_DIR.y,
+        LAUNCHPAD_DIR.z
       );
 
       expect(vessel.soiBodyId).toBe(body.id);
       expect(vessel.autoLaunchBodyId).toBe(body.id);
       expect(vessel.landed).toBe(true);
+      expect(isLandedAtDestination(vessel, body.id)).toBe(true);
       expect(vessel.altitudeASL).toBeGreaterThan(0);
       expect(vessel.altitudeASL).toBeLessThan(100);
       expect(padElevation).toBeCloseTo(LAUNCHPAD_ELEVATION, 3);
@@ -184,11 +192,17 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(isLandedAtDestination(vessel, 'moon')).toBe(true);
     expect(isLandedAtDestination(vessel, 'earth')).toBe(false);
 
+    vessel.position = { x: BODY_MAP.moon.radius, y: 0, z: 0 };
+    expect(isLandedAtDestination(vessel, 'moon')).toBe(false);
+
     vessel.landed = false;
     expect(isLandedAtDestination(vessel, 'moon')).toBe(false);
   });
 
   it('recharges deployed solar arrays while advancing on rails', () => {
+    expect(PARTS_MAP.solar_panel.solarPower).toBe(36);
+    expect(PARTS_MAP.solar_panel_wide.solarPower).toBe(84);
+
     const vessel = spawnVesselFromBlueprint(PRESET_BLUEPRINTS[0]);
     vessel.electricCharge = 0;
     vessel.solarDeployed = true;
@@ -490,10 +504,29 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.landed).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
-    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
+    const padDirection = rotateY(
+      LAUNCHPAD_DIR,
+      getBodySpinAngle(earth, simTime)
+    );
+    const landedDirection = {
+      x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+    };
+    expect(Math.acos(v3Dot(landedDirection, padDirection)) * earth.radius)
+      .toBeLessThanOrEqual(LAUNCHPAD_CAPTURE_RADIUS);
+    const landedLocalDirection = rotateY(
+      landedDirection,
+      -getBodySpinAngle(earth, simTime)
+    );
     const padRadius =
       earth.radius +
-      sampleSurfaceElevation(earth, 0, 1, 0) +
+      sampleSurfaceElevation(
+        earth,
+        landedLocalDirection.x,
+        landedLocalDirection.y,
+        landedLocalDirection.z
+      ) +
       getVesselBottomClearance(vessel);
     expect(Math.abs(Math.hypot(
       vessel.position.x,
@@ -929,12 +962,14 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     triggerStage(vessel);
 
     const milestones = new Set<string>();
+    let simTime = 0;
     for (let frame = 0; frame < 120_000 && !vessel.landed && !vessel.crashed; frame++) {
+      simTime = frame * 0.05;
       stepVesselPhysics(
         vessel,
         0.05,
         { pitch: 0, yaw: 0, roll: 0 },
-        frame * 0.05,
+        simTime,
         'moon',
         milestones
       );
@@ -943,24 +978,33 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.landed).toBe(true);
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
+    const landedDirection = {
+      x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+    };
+    const landedLocalDirection = rotateY(
+      landedDirection,
+      -getBodySpinAngle(BODY_MAP.moon, simTime)
+    );
     const padRadius =
       BODY_MAP.moon.radius +
-      sampleSurfaceElevation(BODY_MAP.moon, 0, 1, 0) +
+      sampleSurfaceElevation(
+        BODY_MAP.moon,
+        landedLocalDirection.x,
+        landedLocalDirection.y,
+        landedLocalDirection.z
+      ) +
       getVesselBottomClearance(vessel);
-    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
+    expect(Math.acos(v3Dot(
+      landedDirection,
+      rotateY(LAUNCHPAD_DIR, getBodySpinAngle(BODY_MAP.moon, simTime))
+    )) * BODY_MAP.moon.radius).toBeLessThanOrEqual(LAUNCHPAD_CAPTURE_RADIUS);
     expect(Math.abs(Math.hypot(
       vessel.position.x,
       vessel.position.y,
       vessel.position.z
     ) - padRadius)).toBeLessThan(1e-3);
-    const landingAngle = Math.acos(
-      Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
-        vessel.position.x,
-        vessel.position.y,
-        vessel.position.z
-      )))
-    );
-    expect(landingAngle * BODY_MAP.moon.radius).toBeLessThan(100_000);
   }, 30_000);
 
   it('autonomously flies the lunar preset from Earth to the lunar landing site', () => {
@@ -1142,24 +1186,35 @@ describe('SFS 3D Rocket Engineering & Orbital Physics', () => {
     expect(vessel.crashed).toBe(false);
     expect(vessel.autoLanding).toBe(false);
     expect(vessel.soiBodyId).toBe(targetBodyId);
+    const padDirection = rotateY(
+      LAUNCHPAD_DIR,
+      getBodySpinAngle(BODY_MAP.moon, simTime)
+    );
+    const landedDirection = {
+      x: vessel.position.x / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      y: vessel.position.y / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+      z: vessel.position.z / Math.hypot(vessel.position.x, vessel.position.y, vessel.position.z),
+    };
+    const landedLocalDirection = rotateY(
+      landedDirection,
+      -getBodySpinAngle(BODY_MAP.moon, simTime)
+    );
+    expect(Math.acos(v3Dot(landedDirection, padDirection)) * BODY_MAP.moon.radius)
+      .toBeLessThanOrEqual(LAUNCHPAD_CAPTURE_RADIUS);
     const padRadius =
       BODY_MAP.moon.radius +
-      sampleSurfaceElevation(BODY_MAP.moon, 0, 1, 0) +
+      sampleSurfaceElevation(
+        BODY_MAP.moon,
+        landedLocalDirection.x,
+        landedLocalDirection.y,
+        landedLocalDirection.z
+      ) +
       getVesselBottomClearance(vessel);
-    expect(Math.hypot(vessel.position.x, vessel.position.z)).toBeLessThan(1e-6);
     expect(Math.abs(Math.hypot(
       vessel.position.x,
       vessel.position.y,
       vessel.position.z
     ) - padRadius)).toBeLessThan(1e-3);
-    const landingAngle = Math.acos(
-      Math.max(-1, Math.min(1, vessel.position.y / Math.hypot(
-        vessel.position.x,
-        vessel.position.y,
-        vessel.position.z
-      )))
-    );
-    expect(landingAngle * BODY_MAP.moon.radius).toBeLessThan(100_000);
   }, 60_000);
 
   it('applies thrust in the mounted direction for radial engines', () => {

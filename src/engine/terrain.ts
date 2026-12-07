@@ -165,8 +165,9 @@ function sampleCraters(bodyId: string, nx: number, ny: number, nz: number): numb
   return delta;
 }
 
-/** Shared launch and touchdown site in body-local coordinates for every celestial body. */
-export const EARTH_LAUNCHPAD_DIR: Vec3 = { x: 0, y: 1, z: 0 };
+/** Shared launch and touchdown site in body-local coordinates for every solid body. */
+export const LAUNCHPAD_DIR: Vec3 = { x: 0, y: 1, z: 0 };
+export const LAUNCHPAD_CAPTURE_RADIUS = 50;
 export const LAUNCHPAD_ELEVATION = 14; // meters above sea level
 
 /**
@@ -181,9 +182,9 @@ export function sampleTerrainHeight(
 ): number {
   const rawHeight = sampleProceduralTerrainHeight(body, nx, ny, nz);
   const distanceFromPad = Math.hypot(
-    nx - EARTH_LAUNCHPAD_DIR.x,
-    ny - EARTH_LAUNCHPAD_DIR.y,
-    nz - EARTH_LAUNCHPAD_DIR.z
+    nx - LAUNCHPAD_DIR.x,
+    ny - LAUNCHPAD_DIR.y,
+    nz - LAUNCHPAD_DIR.z
   );
   if (distanceFromPad >= 0.055) return rawHeight;
   const blend = smooth(Math.max(0, 1 - distanceFromPad / 0.055));
