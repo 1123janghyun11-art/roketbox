@@ -1,5 +1,4 @@
-import { CelestialBodyDef } from '../types/physics';
-import { Vec3 } from '../types/physics';
+import { CelestialBodyDef, Vec3 } from '../types/physics';
 
 // Fast deterministic 3D hash & value noise (no external deps)
 function hash3(ix: number, iy: number, iz: number, seed: number): number {
@@ -89,17 +88,18 @@ export function ridgedFbm3D(
   return sum / norm;
 }
 
-interface Crater {
+export interface Crater {
   x: number;
   y: number;
   z: number;
   radius: number; // angular radius in radians
   depth: number;  // normalized 0..1
+  hasRays: boolean;
 }
 
 const BODY_CRATERS = new Map<string, Crater[]>();
 
-function getCratersForBody(bodyId: string): Crater[] {
+export function getCratersForBody(bodyId: string): Crater[] {
   const existing = BODY_CRATERS.get(bodyId);
   if (existing) return existing;
 
@@ -109,28 +109,31 @@ function getCratersForBody(bodyId: string): Crater[] {
   }
 
   const count =
-    bodyId === 'moon' || bodyId === 'mercury'
-      ? 68
-      : bodyId === 'mars' || bodyId === 'ganymede'
-        ? 38
-        : bodyId === 'phobos' || bodyId === 'deimos'
-          ? 24
-          : 12;
+    bodyId === 'moon' || bodyId === 'mercury' || bodyId === 'callisto'
+      ? 84
+      : bodyId === 'mars' || bodyId === 'ganymede' || bodyId === 'ceres'
+        ? 46
+        : bodyId === 'phobos' || bodyId === 'deimos' || bodyId === 'titania' || bodyId === 'charon'
+          ? 32
+          : 16;
 
   const craters: Crater[] = [];
   for (let i = 0; i < count; i++) {
-    // Deterministic Fibonacci-like sphere distribution perturbed by hash
     const u = hash3(i, 1, 2, seed) * 2 - 1;
     const phi = hash3(i, 3, 4, seed) * Math.PI * 2;
     const sinTheta = Math.sqrt(Math.max(0, 1 - u * u));
-    const r = Math.pow(hash3(i, 5, 6, seed), 2.4);
-    const radius = 0.03 + r * 0.22;
+    const r = Math.pow(hash3(i, 5, 6, seed), 2.3);
+    const radius = 0.025 + r * 0.21;
     craters.push({
       x: sinTheta * Math.cos(phi),
       y: u,
       z: sinTheta * Math.sin(phi),
       radius,
       depth: 0.35 + hash3(i, 7, 8, seed) * 0.65,
+      hasRays:
+        (bodyId === 'moon' || bodyId === 'mercury' || bodyId === 'callisto' || bodyId === 'ceres') &&
+        i % 9 === 0 &&
+        radius > 0.06,
     });
   }
   BODY_CRATERS.set(bodyId, craters);
@@ -151,12 +154,10 @@ function sampleCraters(bodyId: string, nx: number, ny: number, nz: number): numb
 
     const d = Math.sqrt(d2) / c.radius;
     if (d < 1.0) {
-      // Smooth parabolic bowl + central peak for large craters
       const bowl = (d * d - 1) * 0.85;
-      const peak = c.radius > 0.14 ? Math.max(0, 0.22 - d * 1.1) : 0;
+      const peak = c.radius > 0.12 ? Math.max(0, 0.24 - d * 1.15) : 0;
       delta += (bowl + peak) * c.depth;
     } else if (d < 1.48) {
-      // Raised ejecta rim
       const t = (d - 1.0) / 0.48;
       const rim = Math.pow(1 - t, 2) * 0.28;
       delta += rim * c.depth;
@@ -205,43 +206,52 @@ function sampleProceduralTerrainHeight(
   }
 
   if (body.id === 'earth') {
-    // Continental noise + ridged mountains
-    const cont = fbm3D(nx * 2.4, ny * 2.4, nz * 2.4, 5, seed);
-    const mtn = ridgedFbm3D(nx * 6.5, ny * 6.5, nz * 6.5, 4, seed + 50);
-    // Bias slightly so ~62% is ocean, ~38% land
-    let h = (cont - 0.04) * body.terrainAmplitude;
+    const warp = fbm3D(nx * 1.8, ny * 1.8, nz * 1.8, 3, seed + 11) * 0.35;
+    const cont = fbm3D(nx * 2.4 + warp, ny * 2.4, nz * 2.4 - warp, 5, seed);
+    const mtn = ridgedFbm3D(nx * 7.2, ny * 7.2, nz * 7.2, 4, seed + 50);
+    let h = (cont - 0.03) * body.terrainAmplitude;
     if (h > 0) {
-      h += mtn * (h * 0.75);
+      h += mtn * (h * 0.85);
     }
-
-    // Clamp ocean surface to 0 for collision/mesh sea level
     return h;
   }
 
   if (body.id === 'moon' || body.id === 'mercury') {
-    const maria = fbm3D(nx * 2.2, ny * 2.2, nz * 2.2, 4, seed);
-    const rough = fbm3D(nx * 8.0, ny * 8.0, nz * 8.0, 4, seed + 99);
+    const maria = fbm3D(nx * 2.1, ny * 2.1, nz * 2.1, 4, seed);
+    const highlands = ridgedFbm3D(nx * 5.8, ny * 5.8, nz * 5.8, 3, seed + 67);
+    const rough = fbm3D(nx * 10.0, ny * 10.0, nz * 10.0, 4, seed + 99);
     const craters = sampleCraters(body.id, nx, ny, nz);
-    return (maria * 0.45 + rough * 0.25 + craters * 0.9) * body.terrainAmplitude;
+    return (maria * 0.45 + highlands * 0.2 + rough * 0.22 + craters * 0.92) * body.terrainAmplitude;
   }
 
   if (body.id === 'mars') {
-    const base = fbm3D(nx * 2.8, ny * 2.8, nz * 2.8, 5, seed);
-    const ridge = ridgedFbm3D(nx * 5.2, ny * 5.2, nz * 5.2, 4, seed + 77);
+    const base = fbm3D(nx * 2.6, ny * 2.6, nz * 2.6, 5, seed);
+    const ridge = ridgedFbm3D(nx * 5.4, ny * 5.4, nz * 5.4, 4, seed + 77);
     const craters = sampleCraters(body.id, nx, ny, nz);
-    return (base * 0.55 + ridge * 0.45 + craters * 0.5) * body.terrainAmplitude;
+    // Dramatic equatorial Valles Marineris canyon scar
+    const canyonArc = Math.exp(-Math.pow((ny + 0.14 - nx * 0.08) * 14, 2)) *
+      Math.max(0, 1 - Math.abs(nz - 0.55) * 1.6);
+    // Olympus volcanic dome
+    const olympus = Math.exp(-((nx + 0.55) ** 2 + (ny - 0.22) ** 2 + (nz + 0.72) ** 2) * 18) * 1.15;
+    return (base * 0.52 + ridge * 0.42 + craters * 0.48 - canyonArc * 0.85 + olympus) * body.terrainAmplitude;
+  }
+
+  if (body.id === 'titan') {
+    const dunes = fbm3D(nx * 3.1, ny * 3.1, nz * 3.1, 5, seed);
+    const polarBasin = Math.abs(ny) > 0.62 ? (Math.abs(ny) - 0.62) * 1.6 : 0;
+    return (dunes * 0.65 - polarBasin) * body.terrainAmplitude;
   }
 
   if (body.id === 'phobos' || body.id === 'deimos') {
-    // Potato-shaped asteroid moons!
     const lumps = fbm3D(nx * 1.9, ny * 1.9, nz * 1.9, 3, seed);
     const craters = sampleCraters(body.id, nx, ny, nz);
-    return (lumps * 0.8 + craters * 0.4) * body.terrainAmplitude;
+    return (lumps * 0.82 + craters * 0.45) * body.terrainAmplitude;
   }
 
-  const base = fbm3D(nx * 3.0, ny * 3.0, nz * 3.0, 4, seed);
+  const base = fbm3D(nx * 3.2, ny * 3.2, nz * 3.2, 4, seed);
+  const ridge = ridgedFbm3D(nx * 6.0, ny * 6.0, nz * 6.0, 3, seed + 41);
   const craters = sampleCraters(body.id, nx, ny, nz);
-  return (base * 0.6 + craters * 0.5) * body.terrainAmplitude;
+  return (base * 0.52 + ridge * 0.22 + craters * 0.55) * body.terrainAmplitude;
 }
 
 /**

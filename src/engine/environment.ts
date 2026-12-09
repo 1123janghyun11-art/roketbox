@@ -10,6 +10,7 @@ import {
 import {
   getLaunchpadTextures,
   getPlanetTextures,
+  getPlanetaryRingTexture,
 } from './textures';
 
 const ATMO_VERT = /* glsl */ `
@@ -836,6 +837,23 @@ export function createVabEnvironment(): { group: THREE.Group } {
   sun.position.set(195, 175, -340);
   group.add(sun);
 
+  const vabMoonTex = getPlanetTextures(BODY_MAP.moon);
+  const vabMoon = new THREE.Mesh(
+    new THREE.SphereGeometry(14, 32, 24),
+    new THREE.MeshStandardMaterial({
+      map: vabMoonTex.map,
+      bumpMap: vabMoonTex.bumpMap,
+      bumpScale: 0.45,
+      emissive: 0x3b4456,
+      emissiveMap: vabMoonTex.map,
+      emissiveIntensity: 0.55,
+      roughness: 0.92,
+      fog: false,
+    })
+  );
+  vabMoon.position.set(-225, 185, -245);
+  group.add(vabMoon);
+
   const cloudMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5ee,
     roughness: 1,
@@ -938,6 +956,44 @@ export function createLaunchComplex(): LaunchComplexHandles {
   apron.position.y = -2.8;
   apron.receiveShadow = true;
   group.add(apron);
+
+  // Deep foundation plinth skirt so curved small moons never leave pad edges floating
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(68, 8.0, 68), darkConcreteMat);
+  plinth.position.y = -7.6;
+  plinth.receiveShadow = true;
+  group.add(plinth);
+
+  // Precision illuminated landing target pad rings & beacons (shared across all planets)
+  const landingOuterRing = new THREE.Mesh(
+    new THREE.RingGeometry(15.5, 17.0, 64),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    })
+  );
+  landingOuterRing.rotation.x = -Math.PI / 2;
+  landingOuterRing.position.y = 0.04;
+  group.add(landingOuterRing);
+
+  const landingCrossMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    const beaconPad = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.55, 0.45, 12),
+      new THREE.MeshBasicMaterial({ color: 0x34d399 })
+    );
+    beaconPad.position.set(Math.cos(a) * 16.25, 0.24, Math.sin(a) * 16.25);
+    group.add(beaconPad);
+  }
+  const bullseye = new THREE.Mesh(
+    new THREE.RingGeometry(4.2, 4.75, 48),
+    landingCrossMat
+  );
+  bullseye.rotation.x = -Math.PI / 2;
+  bullseye.position.y = 0.045;
+  group.add(bullseye);
 
   // Left & right raised concrete deck flanking central flame trench
   for (const sx of [-1, 1]) {
@@ -1160,14 +1216,92 @@ export interface PlanetMeshBundle {
   surfaceMesh: THREE.Mesh;
   atmosphereMesh?: THREE.Mesh;
   atmosphereMat?: THREE.ShaderMaterial;
+  frontAtmosphereMesh?: THREE.Mesh;
+  frontAtmosphereMat?: THREE.ShaderMaterial;
   cloudsMesh?: THREE.Mesh;
   nightLightsMesh?: THREE.Mesh;
   nightLightsMat?: THREE.ShaderMaterial;
   coronaMesh?: THREE.Mesh;
 }
 
+function createTexturedRingGeometry(
+  innerRadius: number,
+  outerRadius: number,
+  radialSegments = 256
+): THREE.RingGeometry {
+  const geo = new THREE.RingGeometry(innerRadius, outerRadius, radialSegments, 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const span = Math.max(1e-3, outerRadius - innerRadius);
+  for (let i = 0; i < pos.count; i++) {
+    const r = Math.hypot(pos.getX(i), pos.getY(i));
+    const u = Math.max(0, Math.min(1, (r - innerRadius) / span));
+    const angle = (Math.atan2(pos.getY(i), pos.getX(i)) / (Math.PI * 2)) + 0.5;
+    uv.setXY(i, u, angle);
+  }
+  uv.needsUpdate = true;
+  return geo;
+}
+
+function enhancePlanetMaterialDetail(
+  mat: THREE.MeshStandardMaterial,
+  body: CelestialBodyDef
+) {
+  const isGas = ['jupiter', 'saturn', 'uranus', 'neptune'].includes(body.id);
+  const scaleFreq = body.terrainAmplitude > 0 ? 480.0 : 210.0;
+  const detailStrength = isGas ? 0.065 : body.id === 'earth' ? 0.08 : 0.14;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uBodyRadius = { value: body.radius };
+    shader.uniforms.uDetailFreq = { value: scaleFreq };
+    shader.uniforms.uDetailAmp = { value: detailStrength };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vPlanetDir;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vPlanetDir = normalize(position);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vPlanetDir;
+         uniform float uDetailFreq;
+         uniform float uDetailAmp;
+         float pHash3(vec3 p) {
+           p = fract(p * 0.3183099 + 0.1);
+           p *= 17.0;
+           return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+         }
+         float pNoise3(vec3 x) {
+           vec3 i = floor(x);
+           vec3 f = fract(x);
+           f = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(mix(pHash3(i), pHash3(i + vec3(1,0,0)), f.x),
+                 mix(pHash3(i + vec3(0,1,0)), pHash3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(pHash3(i + vec3(0,0,1)), pHash3(i + vec3(1,0,1)), f.x),
+                 mix(pHash3(i + vec3(0,1,1)), pHash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+         }`
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         vec3 pd = normalize(vPlanetDir);
+         float n1 = pNoise3(pd * uDetailFreq);
+         float n2 = pNoise3(pd * (uDetailFreq * 3.1));
+         float microDetail = ((n1 * 0.65 + n2 * 0.35) - 0.5) * 2.0;
+         diffuseColor.rgb *= (1.0 + microDetail * uDetailAmp);`
+      );
+  };
+}
+
 /**
- * Creates a displaced 3D planetary body mesh with atmosphere rim shader, clouds, and Earth night lights.
+ * Creates a displaced 3D planetary body mesh with atmosphere rim shader, clouds, rings, and procedural surface detail.
  */
 export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundle {
   const group = new THREE.Group();
@@ -1187,15 +1321,23 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
     'moon',
     'mercury',
     'mars',
+    'ceres',
     'phobos',
     'deimos',
+    'io',
     'europa',
     'ganymede',
+    'callisto',
+    'enceladus',
+    'titan',
+    'titania',
+    'triton',
+    'pluto',
+    'charon',
   ].includes(body.id);
-  const segW = isRockyWorld ? 256 : isMajor ? 128 : 96;
-  const segH = isRockyWorld ? 192 : isMajor ? 96 : 72;
+  const segW = isRockyWorld ? 256 : isMajor ? 144 : 96;
+  const segH = isRockyWorld ? 192 : isMajor ? 108 : 72;
 
-  // Normalized unit sphere scaled by body.radius (or displaced vertices directly at body.radius!)
   const geo = new THREE.SphereGeometry(1, segW, segH);
 
   // Displace vertices by exact deterministic terrain height!
@@ -1208,11 +1350,21 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
     const ny = posAttr.getY(i);
     const nz = posAttr.getZ(i);
     const terrainHeight = sampleSurfaceElevation(body, nx, ny, nz);
+    const distFromPad = Math.hypot(
+      nx - LAUNCHPAD_DIR.x,
+      ny - LAUNCHPAD_DIR.y,
+      nz - LAUNCHPAD_DIR.z
+    );
+    const padFlatten =
+      body.id !== 'sun'
+        ? Math.max(0, Math.min(1, (distFromPad - 0.055) / 0.03))
+        : 1;
     const fineDetail =
-      body.terrainAmplitude > 0 &&
-      !(body.id === 'earth' && nx > 0.96 && Math.abs(ny) < 0.04)
-      ? fbm3D(nx * 58, ny * 58, nz * 58, 2, detailSeed) *
-          body.terrainAmplitude * 0.045
+      body.terrainAmplitude > 0 && padFlatten > 0
+        ? fbm3D(nx * 58, ny * 58, nz * 58, 2, detailSeed) *
+          body.terrainAmplitude *
+          0.045 *
+          padFlatten
         : 0;
     const h = terrainHeight + fineDetail;
     const r = body.radius + h;
@@ -1227,49 +1379,63 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
       color: 0xffe484,
     });
   } else {
-    surfaceMat = new THREE.MeshStandardMaterial({
+    const stdMat = new THREE.MeshStandardMaterial({
       map: tex.map,
       bumpMap: tex.bumpMap,
-      bumpScale: body.terrainAmplitude > 0 ? body.terrainAmplitude * 0.35 : 80,
+      bumpScale: body.terrainAmplitude > 0 ? body.terrainAmplitude * 0.45 : 95,
       roughnessMap: tex.roughnessMap,
       roughness: 1.0,
       metalness: 0.04,
+      emissive:
+        body.id === 'io'
+          ? new THREE.Color(0xff5500)
+          : body.id === 'moon'
+            ? new THREE.Color(0x283042)
+            : new THREE.Color(0x000000),
+      emissiveMap:
+        body.id === 'io'
+          ? tex.emissiveMap
+          : body.id === 'moon'
+            ? tex.map
+            : null,
+      emissiveIntensity:
+        body.id === 'io' ? 1.8 : body.id === 'moon' ? 0.36 : 0,
     });
+    enhancePlanetMaterialDetail(stdMat, body);
+    surfaceMat = stdMat;
   }
 
   const surfaceMesh = new THREE.Mesh(geo, surfaceMat);
   surfaceMesh.receiveShadow = body.id !== 'sun';
   group.add(surfaceMesh);
 
-  if (body.id === 'saturn') {
-    const ringBands: [number, number, string, number][] = [
-      [1.24, 1.48, '#9d8b6a', 0.52],
-      [1.52, 1.88, '#dfd0ac', 0.82],
-      [1.9, 2.04, '#85775f', 0.46],
-      [2.08, 2.32, '#c6b58f', 0.68],
-    ];
-    for (const [innerScale, outerScale, color, opacity] of ringBands) {
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(
-          body.radius * innerScale,
-          body.radius * outerScale,
-          256,
-          2
-        ),
-        new THREE.MeshStandardMaterial({
-          color,
-          roughness: 0.95,
-          metalness: 0.02,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity,
-          depthWrite: false,
-        })
-      );
-      ring.rotation.x = Math.PI / 2;
-      ring.renderOrder = 2;
-      group.add(ring);
-    }
+  if (body.id === 'saturn' || body.id === 'uranus' || body.id === 'neptune') {
+    const ringSpec =
+      body.id === 'saturn'
+        ? { inner: 1.24, outer: 2.38, tiltX: Math.PI / 2, opacity: 0.94 }
+        : body.id === 'uranus'
+          ? { inner: 1.48, outer: 2.02, tiltX: Math.PI / 2 + 0.04, opacity: 0.72 }
+          : { inner: 1.55, outer: 2.18, tiltX: Math.PI / 2 + 0.04, opacity: 0.45 };
+    const ringTex = getPlanetaryRingTexture(body.id);
+    const ring = new THREE.Mesh(
+      createTexturedRingGeometry(
+        body.radius * ringSpec.inner,
+        body.radius * ringSpec.outer,
+        256
+      ),
+      new THREE.MeshStandardMaterial({
+        map: ringTex,
+        transparent: true,
+        opacity: ringSpec.opacity,
+        roughness: 0.85,
+        metalness: 0.04,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    ring.rotation.x = ringSpec.tiltX;
+    ring.renderOrder = 2;
+    group.add(ring);
   }
 
   const bundle: PlanetMeshBundle = {
@@ -1299,26 +1465,28 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
     bundle.nightLightsMat = nightMat;
   }
 
-  // Dynamic cloud shell for Earth
+  // Dynamic cloud shell for Earth, Venus, and Titan
   if (tex.cloudsMap) {
+    const cloudOffset =
+      body.id === 'earth' ? 3200 : body.id === 'venus' ? 5200 : 4800;
     const cloudMat = new THREE.MeshStandardMaterial({
       map: tex.cloudsMap,
       transparent: true,
-      opacity: 0.85,
+      opacity: body.id === 'earth' ? 0.88 : body.id === 'titan' ? 0.72 : 0.78,
       depthWrite: false,
       roughness: 0.9,
     });
     const cloudMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(body.radius + 3200, 96, 64),
+      new THREE.SphereGeometry(body.radius + cloudOffset, 112, 72),
       cloudMat
     );
     group.add(cloudMesh);
     bundle.cloudsMesh = cloudMesh;
   }
 
-  // Atmospheric Rayleigh/Mie Rim Shader (BackSide renders both sky dome from pad & outer halo from space!)
+  // Dual-layer Atmospheric Rayleigh/Mie Rim Shader (BackSide limb + FrontSide orbital scatter!)
   if (body.hasAtmosphere && body.id !== 'sun') {
-    const atmoRadius = body.radius + body.atmosphereHeight * 1.15;
+    const atmoRadius = body.radius + body.atmosphereHeight * 1.18;
     const atmoMat = new THREE.ShaderMaterial({
       vertexShader: ATMO_VERT,
       fragmentShader: ATMO_FRAG,
@@ -1329,16 +1497,56 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
       uniforms: {
         uSunDir: { value: new THREE.Vector3(1, 0, 0) },
         uAtmoColor: { value: new THREE.Color(body.atmosphereColor) },
-        uIntensity: { value: body.id === 'venus' ? 1.05 : 0.88 },
+        uIntensity: {
+          value: body.id === 'venus' || body.id === 'titan' ? 1.05 : 0.9,
+        },
       },
     });
     const atmoMesh = new THREE.Mesh(new THREE.SphereGeometry(atmoRadius, 64, 48), atmoMat);
     group.add(atmoMesh);
     bundle.atmosphereMesh = atmoMesh;
     bundle.atmosphereMat = atmoMat;
+
+    const frontMat = new THREE.ShaderMaterial({
+      vertexShader: ATMO_VERT,
+      fragmentShader: /* glsl */ `
+        varying vec3 vWorldNormal;
+        varying vec3 vViewDir;
+        uniform vec3 uSunDir;
+        uniform vec3 uAtmoColor;
+        uniform float uIntensity;
+        void main() {
+          vec3 N = normalize(vWorldNormal);
+          vec3 V = normalize(vViewDir);
+          float ndotv = max(0.0, dot(N, V));
+          float fresnel = pow(1.0 - ndotv, 3.2);
+          float dayMask = smoothstep(-0.22, 0.52, dot(N, normalize(uSunDir)));
+          float alpha = fresnel * dayMask * uIntensity;
+          gl_FragColor = vec4(uAtmoColor * 1.25, clamp(alpha, 0.0, 0.62));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+      uniforms: {
+        uSunDir: { value: new THREE.Vector3(1, 0, 0) },
+        uAtmoColor: { value: new THREE.Color(body.atmosphereColor) },
+        uIntensity: {
+          value: body.id === 'venus' || body.id === 'titan' ? 0.58 : 0.45,
+        },
+      },
+    });
+    const frontMesh = new THREE.Mesh(
+      new THREE.SphereGeometry(body.radius + body.atmosphereHeight * 0.45, 64, 48),
+      frontMat
+    );
+    group.add(frontMesh);
+    bundle.frontAtmosphereMesh = frontMesh;
+    bundle.frontAtmosphereMat = frontMat;
   }
 
-  // Sun glowing corona halo
+  // Sun glowing multi-shell corona halo
   if (body.id === 'sun') {
     const coronaMat = new THREE.ShaderMaterial({
       vertexShader: ATMO_VERT,
@@ -1347,16 +1555,17 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
         varying vec3 vViewDir;
         void main() {
           float d = max(0.0, dot(normalize(vWorldNormal), normalize(vViewDir)));
-          float glow = pow(1.0 - d, 1.8) * 1.1 + 0.18;
-          gl_FragColor = vec4(1.0, 0.65, 0.2, clamp(glow, 0.0, 0.95));
+          float glow = pow(1.0 - d, 1.5) * 1.25 + 0.22;
+          gl_FragColor = vec4(1.0, 0.68, 0.22, clamp(glow, 0.0, 0.96));
         }
       `,
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
+      side: THREE.BackSide,
     });
     const coronaMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(body.radius * 1.25, 48, 36),
+      new THREE.SphereGeometry(body.radius * 1.42, 48, 36),
       coronaMat
     );
     group.add(coronaMesh);
@@ -1369,10 +1578,9 @@ export function createCelestialBodyMesh(body: CelestialBodyDef): PlanetMeshBundl
 /**
  * Generates crisp multi-color starfield + subtle Milky Way galactic band centered on camera.
  */
-export function createStarfield(starCount = 4500): THREE.Points {
+export function createStarfield(starCount = 4500, dist = 3.5e8): THREE.Points {
   const positions = new Float32Array(starCount * 3);
   const colors = new Float32Array(starCount * 3);
-  const dist = 3.5e8;
 
   const palette = [
     new THREE.Color(0xcad8ff), // O/B blue-white
